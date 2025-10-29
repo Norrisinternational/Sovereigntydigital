@@ -1,0 +1,54 @@
+import { sql } from "drizzle-orm";
+import { pgTable, text, varchar, real, timestamp } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+
+export const users = pgTable("users", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  username: text("username").notNull().unique(),
+  password: text("password").notNull(),
+});
+
+export const compositions = pgTable("compositions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  ytAssetId: text("yt_asset_id").notNull().unique(),
+  title: text("title").notNull(),
+  iswc: text("iswc"),
+  hfaCode: text("hfa_code"),
+  writers: text("writers").array(),
+  mechanicalRights: real("mechanical_rights").notNull(),
+  performanceRights: real("performance_rights").notNull(),
+  synchronizationRights: real("synchronization_rights").notNull(),
+  ownershipStatus: text("ownership_status").notNull(),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
+});
+
+export const claimers = pgTable("claimers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  compositionId: varchar("composition_id").notNull().references(() => compositions.id),
+  name: text("name").notNull(),
+  mechanicalRights: real("mechanical_rights"),
+  performanceRights: real("performance_rights"),
+  synchronizationRights: real("synchronization_rights"),
+});
+
+export const insertUserSchema = createInsertSchema(users).pick({
+  username: true,
+  password: true,
+});
+
+export const insertCompositionSchema = createInsertSchema(compositions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertClaimerSchema = createInsertSchema(claimers).omit({
+  id: true,
+});
+
+export type InsertUser = z.infer<typeof insertUserSchema>;
+export type User = typeof users.$inferSelect;
+export type Composition = typeof compositions.$inferSelect;
+export type InsertComposition = z.infer<typeof insertCompositionSchema>;
+export type Claimer = typeof claimers.$inferSelect;
+export type InsertClaimer = z.infer<typeof insertClaimerSchema>;

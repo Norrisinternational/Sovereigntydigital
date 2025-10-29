@@ -1,0 +1,130 @@
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import StatusBadge from "./StatusBadge";
+import { Eye, MoreVertical } from "lucide-react";
+import { useState } from "react";
+import { cn } from "@/lib/utils";
+
+interface SongCardProps {
+  title: string;
+  ytAssetId: string;
+  iswc?: string;
+  writers: string[];
+  mechanicalRights: number;
+  performanceRights: number;
+  synchronizationRights: number;
+  ownershipStatus: "conflict" | "insufficient" | "complete";
+  onViewDetails?: () => void;
+}
+
+export default function SongCard({
+  title,
+  ytAssetId,
+  iswc,
+  writers,
+  mechanicalRights,
+  performanceRights,
+  synchronizationRights,
+  ownershipStatus,
+  onViewDetails,
+}: SongCardProps) {
+  const [showAllWriters, setShowAllWriters] = useState(false);
+  
+  const displayWriters = showAllWriters ? writers : writers.slice(0, 3);
+  
+  return (
+    <Card className="hover-elevate" data-testid={`card-song-${ytAssetId}`}>
+      <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 pb-2">
+        <CardTitle className="text-lg font-semibold line-clamp-2">{title}</CardTitle>
+        <StatusBadge status={ownershipStatus} />
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          <div>
+            <div className="text-muted-foreground">Asset ID</div>
+            <div className="font-mono text-xs" data-testid="text-asset-id">{ytAssetId}</div>
+          </div>
+          {iswc && (
+            <div>
+              <div className="text-muted-foreground">ISWC</div>
+              <div className="font-mono text-xs" data-testid="text-iswc">{iswc}</div>
+            </div>
+          )}
+        </div>
+        
+        <div>
+          <div className="text-sm text-muted-foreground mb-1">Writers</div>
+          <div className="text-xs space-y-1">
+            {displayWriters.map((writer, i) => (
+              <div key={i} className="line-clamp-1">{writer}</div>
+            ))}
+            {writers.length > 3 && !showAllWriters && (
+              <button
+                onClick={() => setShowAllWriters(true)}
+                className="text-primary hover:underline"
+                data-testid="button-show-more-writers"
+              >
+                +{writers.length - 3} more
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-2 text-xs">
+          <div>
+            <div className="text-muted-foreground">Mechanical</div>
+            <div className={cn(
+              "font-semibold",
+              mechanicalRights > 100 && "text-ownership-conflict",
+              mechanicalRights < 100 && "text-ownership-insufficient",
+              mechanicalRights === 100 && "text-ownership-complete"
+            )}>
+              {mechanicalRights}%
+            </div>
+          </div>
+          <div>
+            <div className="text-muted-foreground">Performance</div>
+            <div className={cn(
+              "font-semibold",
+              performanceRights > 100 && "text-ownership-conflict",
+              performanceRights < 100 && "text-ownership-insufficient",
+              performanceRights === 100 && "text-ownership-complete"
+            )}>
+              {performanceRights}%
+            </div>
+          </div>
+          <div>
+            <div className="text-muted-foreground">Sync</div>
+            <div className={cn(
+              "font-semibold",
+              synchronizationRights > 100 && "text-ownership-conflict",
+              synchronizationRights < 100 && "text-ownership-insufficient",
+              synchronizationRights === 100 && "text-ownership-complete"
+            )}>
+              {synchronizationRights}%
+            </div>
+          </div>
+        </div>
+      </CardContent>
+      <CardFooter className="flex justify-between gap-2 pt-0">
+        <Button 
+          variant="outline" 
+          size="sm" 
+          onClick={onViewDetails}
+          data-testid="button-view-details"
+          className="flex-1"
+        >
+          <Eye className="w-4 h-4 mr-2" />
+          View Details
+        </Button>
+        <Button 
+          variant="ghost" 
+          size="icon"
+          data-testid="button-more-options"
+        >
+          <MoreVertical className="w-4 h-4" />
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
