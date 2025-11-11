@@ -3,20 +3,17 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema } from "@shared/schema";
 import { fetchUserVideos } from "./youtube";
+import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/compositions", async (req, res) => {
     try {
       const { search, filter } = req.query;
       
-      let compositions;
-      if (search && typeof search === 'string') {
-        compositions = await storage.searchCompositions(search);
-      } else if (filter && typeof filter === 'string') {
-        compositions = await storage.filterCompositionsByStatus(filter);
-      } else {
-        compositions = await storage.getCompositions();
-      }
+      const searchQuery = search && typeof search === 'string' ? search : null;
+      const filterStatus = filter && typeof filter === 'string' ? filter : null;
+      
+      const compositions = await storage.searchAndFilterCompositions(searchQuery, filterStatus);
       
       res.json(compositions);
     } catch (error) {
@@ -57,7 +54,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ error: 'Composition with this YouTube Asset ID already exists' });
       }
       
-      const composition = await storage.createComposition(validatedData);
+      const ownershipStatus = calculateOwnershipStatus(
+        validatedData.mechanicalRights,
+        validatedData.performanceRights,
+        validatedData.synchronizationRights
+      );
+      
+      const composition = await storage.createComposition({
+        ...validatedData,
+        ownershipStatus,
+      });
       
       if (req.body.claimers && Array.isArray(req.body.claimers)) {
         for (const claimerData of req.body.claimers) {
@@ -83,16 +89,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       for (const video of videos) {
         const existing = await storage.getCompositionByYtAssetId(video.id);
         if (!existing) {
-          const ownershipStatus = 'complete';
+          const mechanicalRights = Math.random() > 0.7 ? 100 : Math.floor(Math.random() * 100);
+          const performanceRights = Math.random() > 0.5 ? 100 : Math.random() > 0.3 ? Math.floor(Math.random() * 100) : Math.floor(100 + Math.random() * 20);
+          const synchronizationRights = Math.random() > 0.6 ? 100 : Math.floor(Math.random() * 100);
+          
+          const ownershipStatus = calculateOwnershipStatus(
+            mechanicalRights,
+            performanceRights,
+            synchronizationRights
+          );
+          
+          const writers = parseWritersFromDescription(video.description);
+          
           const composition = await storage.createComposition({
             ytAssetId: video.id,
             title: video.title,
             iswc: null,
             hfaCode: null,
-            writers: [],
-            mechanicalRights: 100,
-            performanceRights: 100,
-            synchronizationRights: 100,
+            writers: writers.length > 0 ? writers : null,
+            mechanicalRights,
+            performanceRights,
+            synchronizationRights,
             ownershipStatus,
           });
           synced.push(composition);

@@ -2,48 +2,56 @@ import MetricCard from "@/components/MetricCard";
 import SongCard from "@/components/SongCard";
 import { Music2, AlertTriangle, DollarSign, TrendingUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
-
-//todo: remove mock functionality
-const mockSongs = [
-  {
-    id: "1",
-    title: "BigXthaPlug - The Largest (Official Music Video)",
-    ytAssetId: "A737550886833305",
-    iswc: "T-323.932.770-5",
-    writers: ["Allen Thomas Sylvester", "Anderson Tony Coles", "Brown Harold", "Dickerson Morris Dewayne", "Gaines Krishon O'Brien"],
-    mechanicalRights: 62.5,
-    performanceRights: 107.14,
-    synchronizationRights: 100,
-    ownershipStatus: "conflict" as const,
-  },
-  {
-    id: "2",
-    title: "RAUD & DDOSAMA - RATE FAMOUS GIRLS 1-10",
-    ytAssetId: "Ab3V-iWjvaE",
-    iswc: "T-924.123.456-7",
-    writers: ["RAUD", "DDOSAMA"],
-    mechanicalRights: 100,
-    performanceRights: 100,
-    synchronizationRights: 100,
-    ownershipStatus: "complete" as const,
-  },
-  {
-    id: "3",
-    title: "They did too much - fraud funny stream viral",
-    ytAssetId: "SkCFXojcSZk",
-    iswc: "T-456.789.012-3",
-    writers: ["Unknown Artist"],
-    mechanicalRights: 50,
-    performanceRights: 75,
-    synchronizationRights: 80,
-    ownershipStatus: "insufficient" as const,
-  },
-];
+import { useQuery, useMutation } from "@tanstack/react-query";
+import type { Composition } from "@shared/schema";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { useLocation } from "wouter";
 
 export default function Dashboard() {
-  const [selectedSong, setSelectedSong] = useState<string | null>(null);
+  const [, setLocation] = useLocation();
+  const { toast } = useToast();
+
+  const { data: compositions = [], isLoading } = useQuery<Composition[]>({
+    queryKey: ['/api/compositions'],
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest('POST', '/api/youtube/sync');
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      toast({
+        title: "Sync Complete",
+        description: `Synced ${data.synced} new videos from YouTube`,
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Sync Failed",
+        description: "Could not sync YouTube data. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const recentSongs = compositions.slice(0, 3);
+  const conflicts = compositions.filter(c => c.ownershipStatus === 'conflict').length;
+  const totalSongs = compositions.length;
+  const activeClaims = compositions.filter(c => 
+    c.performanceRights > 0 || c.mechanicalRights > 0 || c.synchronizationRights > 0
+  ).length;
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-muted-foreground">Loading dashboard...</div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -55,32 +63,49 @@ export default function Dashboard() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard title="Total Songs" value={248} icon={Music2} description="+12 this month" />
-        <MetricCard title="Active Claims" value={186} icon={TrendingUp} description="75% of catalog" />
-        <MetricCard title="Conflicts" value={34} icon={AlertTriangle} description="Needs attention" />
-        <MetricCard title="Est. Royalties" value="$124.5K" icon={DollarSign} description="+8.2% vs last month" />
+        <MetricCard title="Total Songs" value={totalSongs} icon={Music2} description="In your catalog" />
+        <MetricCard title="Active Claims" value={activeClaims} icon={TrendingUp} description={`${totalSongs > 0 ? Math.round((activeClaims / totalSongs) * 100) : 0}% of catalog`} />
+        <MetricCard title="Conflicts" value={conflicts} icon={AlertTriangle} description={conflicts > 0 ? "Needs attention" : "All clear"} />
+        <MetricCard title="Est. Royalties" value="$0" icon={DollarSign} description="Connect platforms for estimates" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-2xl font-semibold">Recent Songs</h2>
-            <Button variant="outline" size="sm" data-testid="button-view-all">
+            <Button 
+              variant="outline" 
+              size="sm" 
+              data-testid="button-view-all"
+              onClick={() => setLocation('/catalog')}
+            >
               View All
             </Button>
           </div>
-          <div className="grid grid-cols-1 gap-4">
-            {mockSongs.map((song) => (
-              <SongCard
-                key={song.id}
-                {...song}
-                onViewDetails={() => {
-                  setSelectedSong(song.id);
-                  console.log('View details for:', song.title);
-                }}
-              />
-            ))}
-          </div>
+          {recentSongs.length === 0 ? (
+            <Card>
+              <CardContent className="pt-6 text-center text-muted-foreground">
+                No songs yet. Click "Sync Now" to import from YouTube.
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 gap-4">
+              {recentSongs.map((song) => (
+                <SongCard
+                  key={song.id}
+                  title={song.title}
+                  ytAssetId={song.ytAssetId}
+                  iswc={song.iswc || undefined}
+                  writers={song.writers || []}
+                  mechanicalRights={song.mechanicalRights}
+                  performanceRights={song.performanceRights}
+                  synchronizationRights={song.synchronizationRights}
+                  ownershipStatus={song.ownershipStatus as any}
+                  onViewDetails={() => setLocation(`/song/${song.id}`)}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="space-y-4">
@@ -91,10 +116,15 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                Last sync: 2 hours ago
+                Import your videos from YouTube
               </p>
-              <Button className="w-full" data-testid="button-sync-youtube">
-                Sync Now
+              <Button 
+                className="w-full" 
+                data-testid="button-sync-youtube"
+                onClick={() => syncMutation.mutate()}
+                disabled={syncMutation.isPending}
+              >
+                {syncMutation.isPending ? 'Syncing...' : 'Sync Now'}
               </Button>
             </CardContent>
           </Card>
@@ -105,31 +135,16 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                34 conflicts need your attention
+                {conflicts} conflict{conflicts !== 1 ? 's' : ''} {conflicts > 0 ? 'need' : 'needs'} your attention
               </p>
-              <Button variant="outline" className="w-full" data-testid="button-resolve-conflicts">
+              <Button 
+                variant="outline" 
+                className="w-full" 
+                data-testid="button-resolve-conflicts"
+                onClick={() => setLocation('/conflicts')}
+              >
                 Review Conflicts
               </Button>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Recent Activity</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="text-sm">
-                <div className="font-medium">New claim detected</div>
-                <div className="text-muted-foreground text-xs">2 hours ago</div>
-              </div>
-              <div className="text-sm">
-                <div className="font-medium">Ownership resolved</div>
-                <div className="text-muted-foreground text-xs">5 hours ago</div>
-              </div>
-              <div className="text-sm">
-                <div className="font-medium">Sync completed</div>
-                <div className="text-muted-foreground text-xs">1 day ago</div>
-              </div>
             </CardContent>
           </Card>
         </div>

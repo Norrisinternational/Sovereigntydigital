@@ -1,56 +1,28 @@
 import SongCard from "@/components/SongCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle } from "lucide-react";
-
-//todo: remove mock functionality
-const conflictingSongs = [
-  {
-    id: "1",
-    title: "BigXthaPlug - The Largest (Official Music Video)",
-    ytAssetId: "A737550886833305",
-    iswc: "T-323.932.770-5",
-    writers: ["Allen Thomas Sylvester", "Anderson Tony Coles", "Brown Harold"],
-    mechanicalRights: 62.5,
-    performanceRights: 107.14,
-    synchronizationRights: 100,
-    ownershipStatus: "conflict" as const,
-  },
-  {
-    id: "6",
-    title: "Summer Vibes Compilation",
-    ytAssetId: "pFyYFAAU35M",
-    writers: ["Various Artists"],
-    mechanicalRights: 105,
-    performanceRights: 110,
-    synchronizationRights: 100,
-    ownershipStatus: "conflict" as const,
-  },
-];
-
-const insufficientSongs = [
-  {
-    id: "3",
-    title: "They did too much - fraud funny stream viral",
-    ytAssetId: "SkCFXojcSZk",
-    writers: ["Unknown Artist"],
-    mechanicalRights: 50,
-    performanceRights: 75,
-    synchronizationRights: 80,
-    ownershipStatus: "insufficient" as const,
-  },
-  {
-    id: "5",
-    title: "Raud - Bippin In Red (Official Music Video)",
-    ytAssetId: "b90tAeJPcOM",
-    writers: ["Raud"],
-    mechanicalRights: 75,
-    performanceRights: 80,
-    synchronizationRights: 70,
-    ownershipStatus: "insufficient" as const,
-  },
-];
+import { useQuery } from "@tanstack/react-query";
+import type { Composition } from "@shared/schema";
+import { useLocation } from "wouter";
 
 export default function Conflicts() {
+  const [, setLocation] = useLocation();
+
+  const { data: compositions = [], isLoading } = useQuery<Composition[]>({
+    queryKey: ['/api/compositions'],
+  });
+
+  const conflictingSongs = compositions.filter(c => c.ownershipStatus === 'conflict');
+  const insufficientSongs = compositions.filter(c => c.ownershipStatus === 'insufficient');
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-muted-foreground">Loading conflicts...</div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -71,15 +43,28 @@ export default function Conflicts() {
           <p className="text-sm text-muted-foreground mb-4">
             These songs have ownership claims exceeding 100%. Revenue may be frozen until resolved.
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {conflictingSongs.map((song) => (
-              <SongCard
-                key={song.id}
-                {...song}
-                onViewDetails={() => console.log('View details for:', song.title)}
-              />
-            ))}
-          </div>
+          {conflictingSongs.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              No conflicting ownership found
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {conflictingSongs.map((song) => (
+                <SongCard
+                  key={song.id}
+                  title={song.title}
+                  ytAssetId={song.ytAssetId}
+                  iswc={song.iswc || undefined}
+                  writers={song.writers || []}
+                  mechanicalRights={song.mechanicalRights}
+                  performanceRights={song.performanceRights}
+                  synchronizationRights={song.synchronizationRights}
+                  ownershipStatus={song.ownershipStatus as any}
+                  onViewDetails={() => setLocation(`/song/${song.id}`)}
+                />
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -94,15 +79,28 @@ export default function Conflicts() {
           <p className="text-sm text-muted-foreground mb-4">
             These songs have ownership below 100%. Unclaimed shares go to local PROs as residuals.
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {insufficientSongs.map((song) => (
-              <SongCard
-                key={song.id}
-                {...song}
-                onViewDetails={() => console.log('View details for:', song.title)}
-              />
-            ))}
-          </div>
+          {insufficientSongs.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              No insufficient ownership found
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {insufficientSongs.map((song) => (
+                <SongCard
+                  key={song.id}
+                  title={song.title}
+                  ytAssetId={song.ytAssetId}
+                  iswc={song.iswc || undefined}
+                  writers={song.writers || []}
+                  mechanicalRights={song.mechanicalRights}
+                  performanceRights={song.performanceRights}
+                  synchronizationRights={song.synchronizationRights}
+                  ownershipStatus={song.ownershipStatus as any}
+                  onViewDetails={() => setLocation(`/song/${song.id}`)}
+                />
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

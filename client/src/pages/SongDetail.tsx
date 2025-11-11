@@ -4,46 +4,47 @@ import StatusBadge from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { Link } from "wouter";
-
-//todo: remove mock functionality
-const mockSongData = {
-  title: "BigXthaPlug - The Largest (Official Music Video)",
-  ytAssetId: "A737550886833305",
-  assetType: "Composition",
-  createdOn: "Aug 06 2024, 13:39",
-  iswc: "T-323.932.770-5",
-  hfaCode: "TB57V4",
-  writers: [
-    "Allen Thomas Sylvester",
-    "Anderson Tony Coles",
-    "Brown Harold",
-    "Dickerson Morris Dewayne",
-    "Gaines Krishon O'Brien",
-    "Harrison Rodarrion Rahem",
-    "Jordan Leroy",
-    "Landum Xavier",
-    "Miller Charles",
-    "Oskar Lee",
-    "Scott Howard E",
-  ],
-  mechanicalRights: 62.5,
-  performanceRights: 107.14,
-  synchronizationRights: 100,
-  claimers: [
-    { name: "ASCAP", performanceRights: 7.14 },
-    { name: "BMG Rights Management (US), LLC", performanceRights: 50, synchronizationRights: 50 },
-    { name: "BMI - Broadcast Music Inc.", performanceRights: 12.5 },
-    { name: "Kobalt Music Publishing", mechanicalRights: 25 },
-    { name: "Kobalt Music Publishing - APG Works", synchronizationRights: 12.5 },
-    { name: "Sony Music Publishing", mechanicalRights: 37.5, performanceRights: 37.5, synchronizationRights: 37.5 },
-  ],
-  claimId: "1RymXnM9G1Y",
-  claimCreation: "25 SEP 2024 18:31",
-  claimStatus: "Active",
-};
+import { Link, useRoute } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import type { Composition, Claimer } from "@shared/schema";
 
 export default function SongDetail() {
+  const [, params] = useRoute("/song/:id");
+  const songId = params?.id;
+
+  const { data: composition, isLoading: compositionLoading } = useQuery<Composition>({
+    queryKey: ['/api/compositions', songId],
+    enabled: !!songId,
+  });
+
+  const { data: claimers = [], isLoading: claimersLoading } = useQuery<Claimer[]>({
+    queryKey: ['/api/compositions', songId, 'claimers'],
+    enabled: !!songId,
+  });
+
+  if (compositionLoading || claimersLoading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-muted-foreground">Loading composition details...</div>
+      </div>
+    );
+  }
+
+  if (!composition) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <div className="text-muted-foreground">Composition not found</div>
+      </div>
+    );
+  }
+
+  const formattedClaimers = claimers.map(c => ({
+    name: c.name,
+    mechanicalRights: c.mechanicalRights ?? undefined,
+    performanceRights: c.performanceRights ?? undefined,
+    synchronizationRights: c.synchronizationRights ?? undefined,
+  }));
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
@@ -55,12 +56,16 @@ export default function SongDetail() {
         <div className="flex-1">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h1 className="text-3xl font-bold">{mockSongData.title}</h1>
+              <h1 className="text-3xl font-bold">{composition.title}</h1>
               <p className="text-muted-foreground mt-1">
-                Asset ID: {mockSongData.ytAssetId}
+                Asset ID: {composition.ytAssetId}
               </p>
             </div>
-            <Button variant="outline" data-testid="button-view-youtube">
+            <Button 
+              variant="outline" 
+              data-testid="button-view-youtube"
+              onClick={() => window.open(`https://www.youtube.com/watch?v=${composition.ytAssetId}`, '_blank')}
+            >
               <ExternalLink className="w-4 h-4 mr-2" />
               View on YouTube
             </Button>
@@ -75,75 +80,65 @@ export default function SongDetail() {
         <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <div className="text-sm text-muted-foreground">Asset Type</div>
-            <div className="font-medium">{mockSongData.assetType}</div>
+            <div className="font-medium">Composition</div>
           </div>
           <div>
             <div className="text-sm text-muted-foreground">Created On</div>
-            <div className="font-medium">{mockSongData.createdOn}</div>
+            <div className="font-medium">
+              {new Date(composition.createdAt).toLocaleDateString('en-US', { 
+                year: 'numeric', 
+                month: 'short', 
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+              })}
+            </div>
           </div>
-          <div>
-            <div className="text-sm text-muted-foreground">ISWC</div>
-            <div className="font-mono text-sm">{mockSongData.iswc}</div>
-          </div>
-          <div>
-            <div className="text-sm text-muted-foreground">HFA Code</div>
-            <div className="font-mono text-sm">{mockSongData.hfaCode}</div>
-          </div>
+          {composition.iswc && (
+            <div>
+              <div className="text-sm text-muted-foreground">ISWC</div>
+              <div className="font-mono text-sm">{composition.iswc}</div>
+            </div>
+          )}
+          {composition.hfaCode && (
+            <div>
+              <div className="text-sm text-muted-foreground">HFA Code</div>
+              <div className="font-mono text-sm">{composition.hfaCode}</div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Writers</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-            {mockSongData.writers.map((writer, index) => (
-              <div key={index} className="text-sm">{writer}</div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      {composition.writers && composition.writers.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Writers</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+              {composition.writers.map((writer, index) => (
+                <div key={index} className="text-sm">{writer}</div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="space-y-2">
         <h2 className="text-2xl font-semibold">Ownership Status</h2>
         <OwnershipStatusPanel
-          mechanicalRights={mockSongData.mechanicalRights}
-          performanceRights={mockSongData.performanceRights}
-          synchronizationRights={mockSongData.synchronizationRights}
+          mechanicalRights={composition.mechanicalRights}
+          performanceRights={composition.performanceRights}
+          synchronizationRights={composition.synchronizationRights}
         />
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Related Claims</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 p-4 bg-muted/50 rounded-md">
-            <div>
-              <div className="text-sm text-muted-foreground">Claim ID</div>
-              <div className="font-mono text-sm">{mockSongData.claimId}</div>
-            </div>
-            <div>
-              <div className="text-sm text-muted-foreground">Creation</div>
-              <div className="text-sm">{mockSongData.claimCreation}</div>
-            </div>
-            <div>
-              <div className="text-sm text-muted-foreground">Status</div>
-              <StatusBadge status="active" />
-            </div>
-            <div>
-              <div className="text-sm text-muted-foreground">Type</div>
-              <div className="text-sm">Audio and Video</div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <div className="space-y-2">
-        <h2 className="text-2xl font-semibold">Ownership Breakdown</h2>
-        <OwnershipTable claimers={mockSongData.claimers} />
-      </div>
+      {formattedClaimers.length > 0 && (
+        <div className="space-y-2">
+          <h2 className="text-2xl font-semibold">Ownership Breakdown</h2>
+          <OwnershipTable claimers={formattedClaimers} />
+        </div>
+      )}
     </div>
   );
 }

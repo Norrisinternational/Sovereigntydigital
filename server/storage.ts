@@ -1,5 +1,7 @@
-import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer } from "@shared/schema";
+import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, users, compositions, claimers } from "@shared/schema";
 import { randomUUID } from "crypto";
+import { db } from "./db";
+import { eq, or, ilike, and } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -14,93 +16,69 @@ export interface IStorage {
   deleteComposition(id: string): Promise<boolean>;
   searchCompositions(query: string): Promise<Composition[]>;
   filterCompositionsByStatus(status: string): Promise<Composition[]>;
+  searchAndFilterCompositions(query: string | null, status: string | null): Promise<Composition[]>;
   
   getClaimersForComposition(compositionId: string): Promise<Claimer[]>;
   createClaimer(claimer: InsertClaimer): Promise<Claimer>;
   deleteClaimersForComposition(compositionId: string): Promise<void>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-  private compositions: Map<string, Composition>;
-  private claimers: Map<string, Claimer>;
-
-  constructor() {
-    this.users = new Map();
-    this.compositions = new Map();
-    this.claimers = new Map();
-  }
-
+export class PostgresStorage implements IStorage {
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+    const result = await db.select().from(users).where(eq(users.id, id));
+    return result[0];
   }
 
   async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+    const result = await db.select().from(users).where(eq(users.username, username));
+    return result[0];
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+    const result = await db.insert(users).values(insertUser).returning();
+    return result[0];
   }
 
   async getCompositions(): Promise<Composition[]> {
-    return Array.from(this.compositions.values());
+    return await db.select().from(compositions);
   }
 
   async getComposition(id: string): Promise<Composition | undefined> {
-    return this.compositions.get(id);
+    const result = await db.select().from(compositions).where(eq(compositions.id, id));
+    return result[0];
   }
 
   async getCompositionByYtAssetId(ytAssetId: string): Promise<Composition | undefined> {
-    return Array.from(this.compositions.values()).find(
-      (comp) => comp.ytAssetId === ytAssetId
-    );
+    const result = await db.select().from(compositions).where(eq(compositions.ytAssetId, ytAssetId));
+    return result[0];
   }
 
   async createComposition(insertComposition: InsertComposition): Promise<Composition> {
-    const id = randomUUID();
-    const composition: Composition = {
-      id,
-      ytAssetId: insertComposition.ytAssetId,
-      title: insertComposition.title,
-      iswc: insertComposition.iswc ?? null,
-      hfaCode: insertComposition.hfaCode ?? null,
-      writers: insertComposition.writers ?? null,
-      mechanicalRights: insertComposition.mechanicalRights,
-      performanceRights: insertComposition.performanceRights,
-      synchronizationRights: insertComposition.synchronizationRights,
-      ownershipStatus: insertComposition.ownershipStatus,
-      createdAt: new Date(),
-    };
-    this.compositions.set(id, composition);
-    return composition;
+    const result = await db.insert(compositions).values(insertComposition).returning();
+    return result[0];
   }
 
   async updateComposition(id: string, updates: Partial<InsertComposition>): Promise<Composition | undefined> {
-    const existing = this.compositions.get(id);
-    if (!existing) return undefined;
-    
-    const updated = { ...existing, ...updates };
-    this.compositions.set(id, updated);
-    return updated;
+    const result = await db.update(compositions)
+      .set(updates)
+      .where(eq(compositions.id, id))
+      .returning();
+    return result[0];
   }
 
   async deleteComposition(id: string): Promise<boolean> {
-    return this.compositions.delete(id);
+    const result = await db.delete(compositions).where(eq(compositions.id, id)).returning();
+    return result.length > 0;
   }
 
   async searchCompositions(query: string): Promise<Composition[]> {
-    const lowerQuery = query.toLowerCase();
-    return Array.from(this.compositions.values()).filter(comp =>
-      comp.title.toLowerCase().includes(lowerQuery) ||
-      comp.ytAssetId.toLowerCase().includes(lowerQuery) ||
-      comp.iswc?.toLowerCase().includes(lowerQuery) ||
-      comp.writers?.some(w => w.toLowerCase().includes(lowerQuery))
+    const lowerQuery = `%${query.toLowerCase()}%`;
+    return await db.select().from(compositions).where(
+      or(
+        ilike(compositions.title, lowerQuery),
+        ilike(compositions.ytAssetId, lowerQuery),
+        ilike(compositions.iswc, lowerQuery)
+      )
     );
   }
 
@@ -108,38 +86,46 @@ export class MemStorage implements IStorage {
     if (status === 'all') {
       return this.getCompositions();
     }
-    return Array.from(this.compositions.values()).filter(
-      comp => comp.ownershipStatus === status
-    );
+    return await db.select().from(compositions).where(eq(compositions.ownershipStatus, status));
+  }
+
+  async searchAndFilterCompositions(query: string | null, status: string | null): Promise<Composition[]> {
+    const conditions = [];
+    
+    if (query) {
+      const lowerQuery = `%${query.toLowerCase()}%`;
+      conditions.push(
+        or(
+          ilike(compositions.title, lowerQuery),
+          ilike(compositions.ytAssetId, lowerQuery),
+          ilike(compositions.iswc, lowerQuery)
+        )
+      );
+    }
+    
+    if (status && status !== 'all') {
+      conditions.push(eq(compositions.ownershipStatus, status));
+    }
+    
+    if (conditions.length === 0) {
+      return this.getCompositions();
+    }
+    
+    return await db.select().from(compositions).where(and(...conditions));
   }
 
   async getClaimersForComposition(compositionId: string): Promise<Claimer[]> {
-    return Array.from(this.claimers.values()).filter(
-      claimer => claimer.compositionId === compositionId
-    );
+    return await db.select().from(claimers).where(eq(claimers.compositionId, compositionId));
   }
 
   async createClaimer(insertClaimer: InsertClaimer): Promise<Claimer> {
-    const id = randomUUID();
-    const claimer: Claimer = {
-      id,
-      compositionId: insertClaimer.compositionId,
-      name: insertClaimer.name,
-      mechanicalRights: insertClaimer.mechanicalRights ?? null,
-      performanceRights: insertClaimer.performanceRights ?? null,
-      synchronizationRights: insertClaimer.synchronizationRights ?? null,
-    };
-    this.claimers.set(id, claimer);
-    return claimer;
+    const result = await db.insert(claimers).values(insertClaimer).returning();
+    return result[0];
   }
 
   async deleteClaimersForComposition(compositionId: string): Promise<void> {
-    const toDelete = Array.from(this.claimers.entries())
-      .filter(([_, claimer]) => claimer.compositionId === compositionId)
-      .map(([id]) => id);
-    
-    toDelete.forEach(id => this.claimers.delete(id));
+    await db.delete(claimers).where(eq(claimers.compositionId, compositionId));
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new PostgresStorage();

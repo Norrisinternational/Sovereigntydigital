@@ -1,0 +1,131 @@
+# Sovereignty Digital Royalty Matching Platform
+
+## Overview
+
+This is a **Digital Royalty Matching Platform** designed to help music rights holders maximize global royalty collection by matching and managing song ownership data across multiple platforms (YouTube CMS, BMI, ASCAP, Songview, MLC). The platform focuses on identifying ownership conflicts, insufficient claims, and complete ownership status across mechanical, performance, and synchronization rights.
+
+The application provides a comprehensive dashboard for tracking compositions, their associated claimers, ownership percentages across different right types, and integration with YouTube for automated asset discovery and data synchronization.
+
+## User Preferences
+
+Preferred communication style: Simple, everyday language.
+
+## System Architecture
+
+### Frontend Architecture
+
+**Framework**: React 18+ with TypeScript using Vite as the build tool
+
+**UI Component Strategy**: The application uses shadcn/ui components (Material Design 3 inspired) built on Radix UI primitives. This provides:
+- Accessible, composable UI components
+- Consistent design system with custom theming
+- Pre-built complex components (dialogs, dropdowns, carousels, etc.)
+
+**Styling Approach**: Tailwind CSS with custom CSS variables for theming
+- Design system based on Material Design 3 principles
+- Inter font family for data-dense interfaces
+- Custom color system supporting light/dark modes
+- Spacing primitives (2, 4, 6, 8 units) for consistent layout
+- Responsive grid layouts (mobile-first approach)
+
+**State Management**: 
+- TanStack Query (React Query) for server state management
+- Local component state using React hooks
+- No global state management library (relying on React Query's caching)
+
+**Routing**: Wouter for lightweight client-side routing
+
+**Key Frontend Patterns**:
+- Component composition with reusable UI building blocks
+- Custom hooks for shared logic (use-mobile, use-toast)
+- Test IDs embedded throughout components for testing
+- Progressive enhancement with loading states
+
+### Backend Architecture
+
+**Runtime**: Node.js with Express.js server
+
+**API Design**: RESTful API pattern with JSON responses
+- `/api/compositions` - CRUD operations for song compositions
+- `/api/compositions/:id/claimers` - Ownership claimer management
+- `/api/youtube/sync` - YouTube data synchronization endpoint
+
+**Data Layer Architecture**:
+- Storage abstraction via `IStorage` interface
+- Currently implemented with `MemStorage` (in-memory implementation)
+- Designed for easy migration to database-backed storage
+- Schema defined using Drizzle ORM for future PostgreSQL integration
+
+**Database Schema** (PostgreSQL via Drizzle ORM):
+- `users` - User authentication
+- `compositions` - Song metadata and ownership percentages
+- `claimers` - Rights holders and their percentage claims per composition
+
+**Business Logic Patterns**:
+- Ownership status calculation (conflict/insufficient/complete)
+- Writer metadata extraction from YouTube descriptions
+- Rights percentage aggregation and validation
+
+### Development Environment
+
+**Build System**: 
+- Vite for frontend bundling with HMR
+- esbuild for server-side bundling in production
+- TypeScript compilation with path aliases (@/, @shared/)
+
+**Development Features**:
+- Replit-specific plugins for error overlay and dev banner
+- Custom middleware for request logging
+- Environment-based configuration
+
+### External Dependencies
+
+**YouTube Integration**:
+- Google YouTube Data API v3 (via googleapis npm package)
+- OAuth 2.0 authentication flow for read-only access
+- Replit Connectors system for credential management
+- Automatic token refresh handling
+- Video metadata extraction and writer parsing
+
+**Database**: 
+- PostgreSQL (via Neon serverless)
+- WebSocket-based connection pooling
+- Drizzle ORM for schema management and migrations
+- Connection configured via DATABASE_URL environment variable
+
+**UI Component Libraries**:
+- Radix UI primitives (accordion, dialog, dropdown, toast, etc.)
+- Lucide React for icons
+- react-hook-form with zod resolvers for form validation
+- embla-carousel for carousel functionality
+- cmdk for command palette
+- date-fns for date manipulation
+
+**Session Management**:
+- connect-pg-simple for PostgreSQL-backed sessions
+- Express session middleware (implied by connect-pg-simple dependency)
+
+**Design System Dependencies**:
+- Tailwind CSS with PostCSS
+- class-variance-authority for component variants
+- clsx and tailwind-merge for conditional class composition
+
+**Development Tools**:
+- TypeScript for type safety
+- Drizzle Kit for database migrations
+- tsx for running TypeScript in development
+
+### Key Architectural Decisions
+
+**Separation of Storage Layer**: The `IStorage` interface abstracts data access, allowing the current in-memory implementation to be swapped for a database-backed version without changing business logic. The schema is already defined with Drizzle ORM for PostgreSQL.
+
+**Component-Based UI Architecture**: Using shadcn/ui provides a middle ground between a full component library and building from scratch - components are copied into the project and can be customized while maintaining consistency.
+
+**Server-Side Rendering Strategy**: The application uses Vite middleware mode for development, serving a SPA that makes API calls to Express endpoints. Production builds static assets served by Express.
+
+**Ownership Validation Logic**: The platform categorizes compositions into three states:
+- **Conflict**: Any right type exceeds 100% (over-claimed)
+- **Insufficient**: Any right type is less than 100% (under-claimed)  
+- **Complete**: All three right types equal exactly 100%
+
+**YouTube Data Flow**: The sync endpoint fetches user videos from YouTube, extracts metadata (including writers from descriptions), and creates/updates composition records with associated claimers.
