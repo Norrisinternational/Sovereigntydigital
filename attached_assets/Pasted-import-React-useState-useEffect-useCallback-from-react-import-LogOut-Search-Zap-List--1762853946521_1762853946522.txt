@@ -1,0 +1,1188 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { LogOut, Search, Zap, List, Upload, Link, BarChart3, X, CheckCircle, AlertTriangle, Settings, ArrowRight, FileText, Download, FileType, ExternalLink } from 'lucide-react';
+
+// --- FIREBASE IMPORTS AND SETUP (MANDATORY BOILERPLATE) ---
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, signOut } from 'firebase/auth';
+import { getFirestore, doc, setDoc, updateDoc, onSnapshot, collection, query, addDoc, getDocs, setLogLevel } from 'firebase/firestore';
+
+// Global variables provided by the environment
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+const apiKey = ""; // API key is handled by the environment
+
+// --- CONSTANTS ---
+const MOCK_ENV = {
+  FEATURE_SONGVIEW_PREVIEW: true,
+  FEATURE_YOUTUBE_READ: true,
+  FEATURE_MLC_UPLOAD: true,
+};
+
+const MOCK_USER = {
+  email: "demo@sovereigntydigital.com",
+  password: "Demo123!",
+  role: "admin",
+  displayName: "Admin User"
+};
+
+const MOCK_YOUTUBE_ASSETS = [
+    { id: 'yt1', title: "Eternal Echoes Official Music Video", contentOwner: "Global Ent.", type: "Sound Recording" },
+    { id: 'yt2', title: "Midnight Drive - Lyric Video", contentOwner: "Rhythm & Harm.", type: "Music Composition" },
+    { id: 'yt3', title: "City Lights - Live at The Star", contentOwner: "Digital Synch", type: "Sound Recording" },
+];
+
+// --- AUTHENTIC YOUTUBE OAUTH PARAMETERS ---
+const YOUTUBE_OAUTH_CONFIG = {
+    auth_url: "https://accounts.google.com/o/oauth2/v2/auth",
+    // NOTE: REPLACE THESE PLACEHOLDERS WITH YOUR ACTUAL VALUES FROM YOUR GOOGLE CLOUD PROJECT
+    client_id: "YOUR_CLIENT_ID_GOES_HERE",
+    redirect_uri: "YOUR_REDIRECT_URI_GOES_HERE", // Must match your registered Google Console URI (e.g., https://yourapp.com/oauth2/callback)
+    scope: "https://www.googleapis.com/auth/youtube.readonly", // Scope for reading YouTube data
+    response_type: "code",
+    access_type: "offline",
+    prompt: "consent",
+};
+
+const getOAuthUrl = () => {
+    const params = new URLSearchParams({
+        client_id: YOUTUBE_OAUTH_CONFIG.client_id,
+        redirect_uri: YOUTUBE_OAUTH_CONFIG.redirect_uri,
+        scope: YOUTUBE_OAUTH_CONFIG.scope,
+        response_type: YOUTUBE_OAUTH_CONFIG.response_type,
+        access_type: YOUTUBE_OAUTH_CONFIG.access_type,
+        prompt: YOUTUBE_OAUTH_CONFIG.prompt,
+    }).toString();
+    return `${YOUTUBE_OAUTH_CONFIG.auth_url}?${params}`;
+};
+
+
+// --- API FUNCTIONS ---
+
+/**
+ * Perform a Google Search to find Songview/PRO data.
+ * @param {string} queryText - The song title, writer, or publisher.
+ * @returns {Promise<Array<{uri: string, title: string, snippet: string}>>}
+ */
+const performSongviewSearch = async (queryText) => {
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+    const prompt = `Find up-to-date, public music copyright registration details for "${queryText}". Specifically look for ASCAP, BMI, SESAC, or MLC Public Search results. Provide only the web search results.`;
+
+    const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        tools: [{ "google_search": {} }],
+        systemInstruction: {
+            parts: [{ text: "You are a specialized search agent. Do not generate text, only use the Google Search grounding tool." }]
+        },
+    };
+
+    let attempt = 0;
+    const maxRetries = 3;
+    const baseDelay = 1000;
+
+    while (attempt < maxRetries) {
+        try {
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                if (response.status === 429 && attempt < maxRetries - 1) {
+                    const delay = baseDelay * Math.pow(2, attempt) + Math.random() * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    attempt++;
+                    continue; // Retry
+                }
+                throw new Error(`API call failed with status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            const candidate = result.candidates?.[0];
+
+            if (candidate && candidate.groundingMetadata?.groundingAttributions) {
+                return candidate.groundingMetadata.groundingAttributions
+                    .map(attr => attr.web)
+                    .filter(web => web?.uri && web?.title);
+            }
+            return [];
+        } catch (error) {
+            console.error(`Search attempt ${attempt + 1} failed:`, error);
+            if (attempt < maxRetries - 1) {
+                const delay = baseDelay * Math.pow(2, attempt) + Math.random() * 1000;
+                await new Promise(resolve => setTimeout(resolve, delay));
+                attempt++;
+                continue; // Retry
+            }
+            throw new Error("Failed to complete search after multiple retries.");
+        }
+    }
+};
+
+// --- FIREBASE HOOKS ---
+
+const useFirebase = () => {
+    const [db, setDb] = useState(null);
+    const [auth, setAuth] = useState(null);
+    const [userId, setUserId] = useState(null);
+    const [loading, setLoading] = useState(true);
+
+    useEffect(() => {
+        try {
+            if (Object.keys(firebaseConfig).length === 0) {
+                setLoading(false);
+                return;
+            }
+
+            const app = initializeApp(firebaseConfig);
+            const firestore = getFirestore(app);
+            const authInstance = getAuth(app);
+            
+            // Set log level for debugging Firestore operations
+            setLogLevel('debug');
+
+            setDb(firestore);
+            setAuth(authInstance);
+
+            const authenticate = async () => {
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(authInstance, initialAuthToken);
+                    } else {
+                        await signInAnonymously(authInstance);
+                    }
+                } catch (e) {
+                    console.error("Authentication failed:", e);
+                }
+            };
+
+            authenticate();
+
+            const unsubscribe = onAuthStateChanged(authInstance, (user) => {
+                if (user) {
+                    setUserId(user.uid);
+                } else {
+                    setUserId(null);
+                }
+                setLoading(false);
+            });
+
+            return () => unsubscribe();
+
+        } catch (e) {
+            console.error("Firebase initialization failed:", e);
+            setLoading(false);
+        }
+    }, []);
+
+    return { db, auth, userId, loading };
+};
+
+
+const useRightsData = (db, userId) => {
+    const [data, setData] = useState({ works: [], recordings: [], matches: [], loading: true });
+
+    useEffect(() => {
+        if (!db || !userId) {
+            if (!data.loading) setData(prev => ({ ...prev, loading: true }));
+            return;
+        }
+
+        const path = `/artifacts/${appId}/users/${userId}`;
+
+        const qWorks = query(collection(db, `${path}/works`));
+        const qRecordings = query(collection(db, `${path}/recordings`));
+        const qMatches = query(collection(db, `${path}/matches`));
+
+        const unsubWorks = onSnapshot(qWorks, (snapshot) => {
+            const works = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            setData(prev => ({ ...prev, works, loading: false }));
+        }, (error) => console.error("Firestore works error:", error));
+
+        const unsubRecordings = onSnapshot(qRecordings, (snapshot) => {
+            const recordings = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            setData(prev => ({ ...prev, recordings, loading: false }));
+        }, (error) => console.error("Firestore recordings error:", error));
+
+        const unsubMatches = onSnapshot(qMatches, (snapshot) => {
+            const matches = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+            setData(prev => ({ ...prev, matches, loading: false }));
+        }, (error) => console.error("Firestore matches error:", error));
+
+        return () => {
+            unsubWorks();
+            unsubRecordings();
+            unsubMatches();
+        };
+    }, [db, userId]);
+
+    // Seed mock data if collections are empty (for demo purposes)
+    useEffect(() => {
+        if (db && userId && !data.loading && data.works.length === 0) {
+            const path = `/artifacts/${appId}/users/${userId}`;
+            
+            const seedData = async () => {
+                const workAlphaRef = await addDoc(collection(db, `${path}/works`), {
+                    title: "Eternal Echoes", iswc: "T-034.567.890-1", writers: "A. Smith, B. Jones", source: "MLC Upload"
+                });
+                const workBetaRef = await addDoc(collection(db, `${path}/works`), {
+                    title: "Unmatched Opus", iswc: "T-999.999.999-9", writers: "Ghost Writer", source: "MLC Upload"
+                });
+                const recAlphaRef = await addDoc(collection(db, `${path}/recordings`), {
+                    title: "Eternal Echoes - Master", isrc: "US-S1Z-01-00001", artist: "The Band", source: "MLC Recordings"
+                });
+
+                const existingMatches = await getDocs(query(collection(db, `${path}/matches`)));
+                if (existingMatches.empty) {
+                    await addDoc(collection(db, `${path}/matches`), {
+                        work_id: workAlphaRef.id,
+                        recording_id: recAlphaRef.id,
+                        confidence: 0.95,
+                        status: 'approved',
+                        created_at: new Date().toISOString()
+                    });
+                }
+            }
+            seedData().catch(e => console.error("Error seeding initial data:", e));
+        }
+    }, [db, userId, data.loading]);
+
+    // KPI Calculation
+    const totalWorks = data.works.length;
+    const matchedCount = data.matches.filter(m => m.status === 'approved').length;
+    const unmatchedCount = totalWorks - matchedCount;
+    const matchedPercent = totalWorks > 0 ? (matchedCount / totalWorks * 100) : 0;
+    const pendingMatches = data.matches.filter(m => m.status === 'pending').length;
+    const discrepancyCount = pendingMatches + 1; // +1 for the placeholder split conflict
+
+    return {
+        ...data,
+        totalWorks,
+        matchedCount,
+        unmatchedCount,
+        discrepancyCount,
+        matchedPercent: matchedPercent.toFixed(1),
+    };
+};
+
+// --- UTILITY COMPONENTS ---
+
+const Notification = ({ message, type, onClose }) => {
+    if (!message) return null;
+
+    const styles = {
+        success: "bg-green-100 border-green-400 text-green-700",
+        error: "bg-red-100 border-red-400 text-red-700",
+        warning: "bg-yellow-100 border-yellow-400 text-yellow-700",
+        info: "bg-blue-100 border-blue-400 text-blue-700",
+    };
+
+    const Icon = {
+        success: CheckCircle,
+        error: X,
+        warning: AlertTriangle,
+        info: List,
+    };
+
+    const CurrentIcon = Icon[type] || List;
+
+    return (
+        <div className="fixed top-4 right-4 z-50 p-4 rounded-xl border-l-4 shadow-xl bg-white max-w-sm border-gray-200" style={{ boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06)' }}>
+            <div className={`flex items-center ${styles[type] || 'text-gray-700'}`}>
+                <CurrentIcon className="w-5 h-5 mr-2" />
+                <p className="font-bold text-sm">{type.charAt(0).toUpperCase() + type.slice(1)}</p>
+                <button onClick={onClose} className="ml-auto text-gray-400 hover:text-gray-700 transition-colors">
+                    <X className="w-4 h-4" />
+                </button>
+            </div>
+            <p className={`text-sm mt-1 ml-7 ${styles[type] || 'text-gray-700'}`}>{message}</p>
+        </div>
+    );
+};
+
+// --- CORE APPLICATION COMPONENTS ---
+
+const Header = ({ currentRoute, onNavigate, onLogout, userName, userId }) => {
+    const navItems = [
+        { path: '/dashboard', label: 'Dashboard', icon: BarChart3 },
+        { path: '/songview', label: 'Songview Search', icon: Search },
+        { path: '/mlc', label: 'MLC Upload', icon: Upload, feature: MOCK_ENV.FEATURE_MLC_UPLOAD },
+        { path: '/matches/review', label: 'Matching Review', icon: List },
+        { path: '/youtube', label: 'YouTube CMS', icon: Link, feature: MOCK_ENV.FEATURE_YOUTUBE_READ },
+    ].filter(item => item.feature === undefined || item.feature);
+
+    return (
+        <header className="bg-gray-800 text-white shadow-lg fixed top-0 left-0 right-0 z-10">
+            <div className="container mx-auto px-4 py-3 flex justify-between items-center">
+                <div className="flex items-center">
+                    <Zap className="h-6 w-6 text-indigo-400 mr-2" />
+                    <h1 className="text-xl font-bold tracking-wider hidden sm:block">Sovereignty Digital</h1>
+                    <span className="text-sm font-medium text-gray-400 ml-4 hidden md:block">User ID: {userId}</span>
+                </div>
+                <nav className="flex space-x-2 md:space-x-4 overflow-x-auto whitespace-nowrap py-1">
+                    {navItems.map(item => (
+                        <button
+                            key={item.path}
+                            onClick={() => onNavigate(item.path)}
+                            className={`flex items-center px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                currentRoute === item.path ? 'bg-indigo-600 text-white' : 'text-gray-300 hover:bg-gray-700'
+                            }`}
+                        >
+                            <item.icon className="w-4 h-4 mr-1 hidden sm:block" />
+                            {item.label}
+                        </button>
+                    ))}
+                </nav>
+                <div className="flex items-center space-x-2">
+                    <span className="text-sm font-medium text-gray-300 hidden sm:block">{MOCK_USER.displayName}</span>
+                    <button
+                        onClick={onLogout}
+                        className="flex items-center bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors shadow-md"
+                    >
+                        <LogOut className="w-4 h-4" />
+                    </button>
+                </div>
+            </div>
+        </header>
+    );
+};
+
+const LoginPage = ({ onLoginSuccess, onShowNotification }) => {
+    const [email, setEmail] = useState(MOCK_USER.email);
+    const [password, setPassword] = useState(MOCK_USER.password);
+    const [loading, setLoading] = useState(false);
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        setLoading(true);
+
+        setTimeout(() => {
+            if (email === MOCK_USER.email && password === MOCK_USER.password) {
+                onShowNotification("Login successful! Welcome back.", 'success');
+                onLoginSuccess();
+            } else {
+                onShowNotification("Invalid credentials. Please use the demo account.", 'error');
+            }
+            setLoading(false);
+        }, 800);
+    };
+
+    return (
+        <div className="min-h-screen flex items-center justify-center bg-gray-100 p-4">
+            <div className="w-full max-w-md bg-white p-8 rounded-xl shadow-2xl">
+                <div className="flex justify-center mb-6">
+                    <Zap className="h-10 w-10 text-indigo-600" />
+                </div>
+                <h2 className="text-3xl font-bold text-center text-gray-800 mb-2">Sovereignty Digital Login</h2>
+                <p className="text-center text-gray-500 mb-8">Sign in to access your admin dashboard.</p>
+
+                <form onSubmit={handleSubmit}>
+                    <div className="mb-4">
+                        <label className="block text-gray-700 text-sm font-medium mb-2" htmlFor="email">Email</label>
+                        <input
+                            id="email"
+                            type="email"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150"
+                            required
+                        />
+                    </div>
+                    <div className="mb-6">
+                        <label className="block text-gray-700 text-sm font-medium mb-2" htmlFor="password">Password</label>
+                        <input
+                            id="password"
+                            type="password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150"
+                            required
+                        />
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-4 rounded-lg focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:ring-opacity-50 transition duration-200 disabled:opacity-50 flex justify-center items-center"
+                    >
+                        {loading ? <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> : 'Sign In'}
+                    </button>
+                    <div className="mt-6 p-4 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600">
+                        <p className="font-semibold mb-1">Demo Account:</p>
+                        <p>Email: <span className="font-mono text-xs text-indigo-600">{MOCK_USER.email}</span></p>
+                        <p>Password: <span className="font-mono text-xs text-indigo-600">{MOCK_USER.password}</span></p>
+                    </div>
+                </form>
+            </div>
+        </div>
+    );
+};
+
+const DashboardPage = ({ data, onNavigate, youtubeStatus, mlcStatus }) => {
+    const KpiCard = ({ title, value, colorClass, icon: Icon }) => (
+        <div className={`p-6 bg-white rounded-xl shadow-lg border-t-4 ${colorClass}`}>
+            <div className="flex items-center justify-between">
+                <div>
+                    <p className="text-3xl font-bold text-gray-800">{value}</p>
+                    <p className="text-sm font-medium text-gray-500 mt-1">{title}</p>
+                </div>
+                <Icon className={`w-8 h-8 opacity-50 ${colorClass.replace('border-t-4', '').replace('border-t', 'text')}`} />
+            </div>
+        </div>
+    );
+
+    const ConnectionCard = ({ title, status, actionLabel, icon: Icon, colorClass, path }) => (
+        <div className="p-6 bg-white rounded-xl shadow-lg border border-gray-200 flex flex-col justify-between h-full">
+            <div>
+                <div className="flex items-center text-gray-700 mb-4">
+                    <Icon className={`w-6 h-6 mr-2 ${colorClass}`} />
+                    <h3 className="text-xl font-semibold">{title}</h3>
+                </div>
+                <p className="text-sm text-gray-500 mb-4">Status:
+                    <span className={`ml-2 font-bold ${status === 'Connected' ? 'text-green-600' : 'text-red-600'}`}>
+                        {status}
+                    </span>
+                </p>
+            </div>
+            <button
+                onClick={() => onNavigate(path)}
+                className={`w-full py-2 rounded-lg text-sm font-bold transition-colors flex items-center justify-center ${
+                    status === 'Connected'
+                        ? 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                        : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md'
+                }`}
+            >
+                {status === 'Connected' ? <Settings className='w-4 h-4 mr-2' /> : <ArrowRight className='w-4 h-4 mr-2' />}
+                {status === 'Connected' ? 'View Details' : actionLabel}
+            </button>
+        </div>
+    );
+
+    return (
+        <div className="container mx-auto p-4 md:p-8">
+            <h2 className="text-3xl font-bold text-gray-800 mb-6">Overview Dashboard</h2>
+
+            {/* KPIs */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
+                <KpiCard title="Total Works" value={data.totalWorks.toLocaleString()} colorClass="border-indigo-500" icon={List} />
+                <KpiCard title="Matched %" value={`${data.matchedPercent}%`} colorClass="border-green-500" icon={CheckCircle} />
+                <KpiCard title="Unmatched Count" value={data.unmatchedCount.toLocaleString()} colorClass="border-yellow-500" icon={AlertTriangle} />
+                <KpiCard title="Discrepancies" value={data.discrepancyCount.toLocaleString()} colorClass="border-red-500" icon={X} />
+            </div>
+
+            {/* Connection Cards */}
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Connections & Workflows</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <ConnectionCard
+                    title="Connect YouTube CMS"
+                    status={youtubeStatus}
+                    actionLabel="Begin OAuth"
+                    icon={Link}
+                    colorClass="text-red-600"
+                    path="/youtube"
+                />
+                <ConnectionCard
+                    title="MLC Member Portal"
+                    status={mlcStatus}
+                    actionLabel="Go to Upload"
+                    icon={Upload}
+                    colorClass="text-green-600"
+                    path="/mlc"
+                />
+            </div>
+        </div>
+    );
+};
+
+
+const SongviewPage = ({ onShowNotification }) => {
+    const [title, setTitle] = useState('Eternal Echoes');
+    const [writer, setWriter] = useState('');
+    const [publisher, setPublisher] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [results, setResults] = useState([]);
+    const [searched, setSearched] = useState(false);
+
+    const handleSearch = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        setSearched(true);
+        setResults([]);
+
+        const queryTerm = title || writer || publisher;
+
+        if (!queryTerm) {
+            onShowNotification("Please enter at least one search input (Title, Writer, or Publisher).", 'warning');
+            setLoading(false);
+            return;
+        }
+
+        try {
+            const searchResults = await performSongviewSearch(queryTerm);
+            setResults(searchResults);
+            onShowNotification(`Found ${searchResults.length} authoritative results from public search.`, 'success');
+        } catch (error) {
+            console.error("Error during real-time Songview search:", error);
+            onShowNotification("Search failed. Could not reach the public search API.", 'error');
+            setResults([]);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const PreviewModal = ({ title, onClose }) => (
+        <div className="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6">
+                <div className="flex justify-between items-center mb-4">
+                    <h3 className="text-xl font-bold text-gray-800 flex items-center">
+                        <Search className="w-5 h-5 mr-2 text-indigo-600" /> Songview Preview (Demo)
+                    </h3>
+                    <button onClick={onClose} className="text-gray-400 hover:text-gray-700 transition-colors">
+                        <X className="w-6 h-6" />
+                    </button>
+                </div>
+                <div className="space-y-3 text-sm text-gray-700">
+                    <p><strong>Title:</strong> {title}</p>
+                    <p><strong>Writers:</strong> [Parsed from Snippet]</p>
+                    <p><strong>Publishers:</strong> [Parsed from Snippet]</p>
+                </div>
+                <p className="mt-4 p-3 bg-yellow-50 rounded-lg text-xs text-yellow-800 border-l-4 border-yellow-500">
+                    *This is a demonstration-only preview. Deep links are used for authority.
+                </p>
+            </div>
+        </div>
+    );
+
+    const ResultRow = ({ result }) => {
+        const [showPreview, setShowPreview] = useState(false);
+        const isPROLink = result.uri?.toLowerCase().includes('ascap.com') || result.uri?.toLowerCase().includes('bmi.com') || result.uri?.toLowerCase().includes('themlc.com');
+        const isDeepLink = isPROLink ? 'text-indigo-600' : 'text-gray-500';
+        const mockTitle = result.title.split(' - ')[0];
+
+        return (
+            <tr className="border-b hover:bg-gray-50 transition-colors">
+                <td className="p-4 text-sm font-medium text-gray-800">{mockTitle || 'Unknown Title'}</td>
+                <td className="p-4 text-sm text-gray-600">{result.snippet || 'No snippet available.'}</td>
+                <td className="p-4 text-sm text-gray-600 hidden sm:table-cell">{result.uri?.substring(8, 30) + '...'}</td>
+                <td className="p-4 text-sm text-gray-600 flex space-x-2">
+                    <a href={result.uri} target="_blank" rel="noopener noreferrer" className={`text-xs font-semibold flex items-center ${isDeepLink} hover:underline`}>
+                        {isPROLink ? 'Open Authoritative Source' : 'Open Source'}
+                        <ExternalLink className='w-3 h-3 ml-1' />
+                    </a>
+                    {MOCK_ENV.FEATURE_SONGVIEW_PREVIEW && (
+                        <button
+                            onClick={() => setShowPreview(true)}
+                            className="text-green-600 hover:text-green-800 text-xs font-semibold ml-2"
+                        >
+                            Preview
+                        </button>
+                    )}
+                </td>
+                {showPreview && (
+                    <PreviewModal
+                        title={mockTitle}
+                        onClose={() => setShowPreview(false)}
+                    />
+                )}
+            </tr>
+        );
+    };
+
+    return (
+        <div className="container mx-auto p-4 md:p-8">
+            <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center"><Search className="w-6 h-6 mr-2 text-indigo-600" /> Songview Public Search (Live Search)</h2>
+
+            <form onSubmit={handleSearch} className="bg-white p-6 rounded-xl shadow-lg mb-8 border border-gray-200">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <input type="text" placeholder="Title (e.g., 'Eternal Echoes')" value={title} onChange={(e) => setTitle(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500" />
+                    <input type="text" placeholder="Writer" value={writer} onChange={(e) => setWriter(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500" />
+                    <input type="text" placeholder="Publisher" value={publisher} onChange={(e) => setPublisher(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500" />
+                </div>
+                <button type="submit" disabled={loading || (!title && !writer && !publisher)} className="mt-6 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:ring-opacity-50 transition duration-200 disabled:opacity-50 flex justify-center items-center">
+                    {loading ? <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> : 'Search Public Songviews (via Google Search)'}
+                </button>
+            </form>
+
+            {searched && (
+                <div className="bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200">
+                    <table className="min-w-full divide-y divide-gray-200">
+                        <thead className="bg-gray-50">
+                            <tr>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Title (Parsed)</th>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Snippet/Details</th>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider hidden sm:table-cell">Source URI</th>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody className="bg-white divide-y divide-gray-200">
+                            {results.length > 0 ? (
+                                results.map((result, index) => <ResultRow key={index} result={result} />)
+                            ) : (
+                                <tr><td colSpan="5" className="p-6 text-center text-gray-500">No authoritative search results found.</td></tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    );
+};
+
+const MlcUploadPage = ({ db, userId, onShowNotification, onNavigate, setMlcStatus }) => {
+    const [worksFile, setWorksFile] = useState(null);
+    const [recordingsFile, setRecordingsFile] = useState(null);
+    const [loading, setLoading] = useState(false);
+
+    const handleFileUpload = (type, file) => {
+        if (type === 'works') setWorksFile(file);
+        if (type === 'recordings') setRecordingsFile(file);
+    };
+
+    const simulateCsvParseAndIngest = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+
+        if (!worksFile || !recordingsFile) {
+            onShowNotification("Please upload both MLC Works and Recordings CSVs.", 'warning');
+            setLoading(false);
+            return;
+        }
+
+        if (!db || !userId) {
+            onShowNotification("Database connection not ready. Please try again.", 'error');
+            setLoading(false);
+            return;
+        }
+
+        const path = `/artifacts/${appId}/users/${userId}`;
+
+        try {
+            // 1. Simulate Works Ingestion
+            const mockWorksData = [
+                { title: 'Uploaded Work 1', iswc: `T-${Math.random().toFixed(9).slice(2)}`, writers: 'Uploader, Demo' },
+                { title: 'Uploaded Work 2', iswc: `T-${Math.random().toFixed(9).slice(2)}`, writers: 'Uploader, Demo' }
+            ];
+            for (const work of mockWorksData) {
+                await addDoc(collection(db, `${path}/source_rows`), {
+                    source_name: worksFile.name, raw_json: JSON.stringify(work), ingested_at: new Date().toISOString()
+                });
+                await addDoc(collection(db, `${path}/works`), { ...work, source: 'MLC Upload', createdAt: new Date() });
+            }
+
+            // 2. Simulate Recordings Ingestion
+            const mockRecordingsData = [
+                { title: 'Uploaded Recording 1', isrc: `US-S1Z-${Math.random().toFixed(5).slice(2)}`, artist: 'Demo Artist' }
+            ];
+            for (const recording of mockRecordingsData) {
+                await addDoc(collection(db, `${path}/source_rows`), {
+                    source_name: recordingsFile.name, raw_json: JSON.stringify(recording), ingested_at: new Date().toISOString()
+                });
+                await addDoc(collection(db, `${path}/recordings`), { ...recording, source: 'MLC Upload', createdAt: new Date() });
+            }
+
+            setMlcStatus('Connected');
+            onShowNotification("CSV files simulated and ingested successfully! Running V1 matching...", 'success');
+            onNavigate('/matches/review');
+        } catch (error) {
+            console.error("Ingestion failed:", error);
+            onShowNotification("An error occurred during ingestion. Check console.", 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const FileInput = ({ type, file, onChange }) => (
+        <div className="flex flex-col">
+            <label className="text-sm font-medium text-gray-700 mb-2">{type === 'works' ? 'MLC Works CSV' : 'Recordings CSV'}</label>
+            <div className={`p-4 border-2 border-dashed ${file ? 'border-green-500 bg-green-50' : 'border-gray-300 hover:border-indigo-500'} rounded-lg transition-colors`}>
+                <input
+                    type="file"
+                    accept=".csv"
+                    onChange={(e) => onChange(e.target.files[0])}
+                    className="hidden"
+                    id={`file-${type}`}
+                />
+                <label htmlFor={`file-${type}`} className="text-center cursor-pointer block">
+                    {file ? (
+                        <p className="text-green-700 font-semibold flex items-center justify-center">
+                            <CheckCircle className='w-5 h-5 mr-2' /> Uploaded: {file.name}
+                        </p>
+                    ) : (
+                        <p className="text-gray-500">Drag & drop or <span className="text-indigo-600 font-medium">browse</span> to upload</p>
+                    )}
+                    <p className="text-xs text-gray-400 mt-1">*{type === 'works' ? 'work_title, iswc, writers' : 'recording_title, isrc, artist'}</p>
+                </label>
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="container mx-auto p-4 md:p-8">
+            <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center"><Upload className="w-6 h-6 mr-2 text-indigo-600" /> MLC Upload & Ingestion</h2>
+
+            <form onSubmit={simulateCsvParseAndIngest} className="bg-white p-6 rounded-xl shadow-lg border border-gray-200">
+                <p className="text-gray-600 mb-6">Select the required MLC data files for ingestion and matching.</p>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                    <FileInput type="works" file={worksFile} onChange={(f) => handleFileUpload('works', f)} />
+                    <FileInput type="recordings" file={recordingsFile} onChange={(f) => handleFileUpload('recordings', f)} />
+                </div>
+
+                <button
+                    type="submit"
+                    disabled={loading || !worksFile || !recordingsFile}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:ring-opacity-50 transition duration-200 disabled:opacity-50 flex justify-center items-center"
+                >
+                    {loading ? <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> : 'Process & Start Matching'}
+                </button>
+            </form>
+        </div>
+    );
+};
+
+const MatchingReviewPage = ({ db, userId, rightsData, onShowNotification }) => {
+    const [loading, setLoading] = useState(false);
+
+    const unmatchedWorkIds = rightsData.works.map(w => w.id).filter(workId =>
+        !rightsData.matches.some(m => m.work_id === workId && m.status === 'approved')
+    );
+
+    const reviewQueue = unmatchedWorkIds.map(workId => {
+        const work = rightsData.works.find(w => w.id === workId);
+        const recording = rightsData.recordings.length > 0 ? rightsData.recordings[0] : null;
+
+        if (!work) return null;
+
+        const existingMatch = rightsData.matches.find(m => m.work_id === workId && m.recording_id === recording?.id);
+        const isCandidate = recording && work.iswc !== 'T-999.999.999-9';
+
+        return {
+            work,
+            recording: recording,
+            type: isCandidate ? 'Candidate' : 'Unmatched',
+            confidence: isCandidate ? (existingMatch?.confidence || 0.85).toFixed(2) : 'N/A',
+            matchId: existingMatch?.id
+        };
+    }).filter(item => item !== null && (item.type === 'Candidate' || item.type === 'Unmatched'));
+
+    const handleAction = async (item, status) => {
+        setLoading(true);
+        const path = `/artifacts/${appId}/users/${userId}`;
+        const timestamp = new Date().toISOString();
+
+        if (!db || !userId) {
+            onShowNotification("Database connection failed for action.", 'error');
+            setLoading(false);
+            return;
+        }
+
+        try {
+            if (status === 'approve' && item.recording) {
+                const existingMatch = rightsData.matches.find(m => m.work_id === item.work.id && m.recording_id === item.recording.id);
+
+                if (existingMatch) {
+                    await updateDoc(doc(db, `${path}/matches`, existingMatch.id), {
+                        status: 'approved',
+                        updated_at: timestamp
+                    });
+                } else {
+                    await addDoc(collection(db, `${path}/matches`), {
+                        work_id: item.work.id,
+                        recording_id: item.recording.id,
+                        confidence: item.confidence,
+                        status: 'approved',
+                        created_at: timestamp
+                    });
+                }
+
+                await addDoc(collection(db, `${path}/audit_log`), {
+                    actor: userId, action: 'APPROVE_MATCH', payload_json: JSON.stringify({ workId: item.work.id, recordingId: item.recording.id }), ts: timestamp
+                });
+
+                onShowNotification(`Match approved for Work: ${item.work.title}. KPIs updated.`, 'success');
+
+            } else if (status === 'reject') {
+                if (item.matchId) {
+                    await updateDoc(doc(db, `${path}/matches`, item.matchId), {
+                        status: 'rejected',
+                        updated_at: timestamp
+                    });
+                }
+                await addDoc(collection(db, `${path}/audit_log`), {
+                    actor: userId, action: 'REJECT_CANDIDATE', payload_json: JSON.stringify({ workId: item.work.id }), ts: timestamp
+                });
+                onShowNotification(`Work: ${item.work.title} marked as rejected/unmatched.`, 'info');
+            } else if (status === 'merge') {
+                onShowNotification(`Simulating Merge for Work: ${item.work.title}. Data normalized.`, 'info');
+            }
+        } catch (error) {
+            console.error("Action failed:", error);
+            onShowNotification("Failed to perform action. See console for details.", 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleExport = () => {
+        const approvedMatches = rightsData.matches.filter(m => m.status === 'approved');
+        if (approvedMatches.length === 0) {
+            onShowNotification("No approved matches to export.", 'warning');
+            return;
+        }
+
+        const header = "Work Title,ISWC,Recording Title,ISRC,Confidence\n";
+        const rows = approvedMatches.map(m => {
+            const work = rightsData.works.find(w => w.id === m.work_id);
+            const recording = rightsData.recordings.find(r => r.id === m.recording_id);
+            if (!work || !recording) return null;
+
+            return `"${work.title}","${work.iswc}","${recording.title}","${recording.isrc}","${m.confidence}"`;
+        }).filter(r => r).join('\n');
+
+        const csvContent = header + rows;
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', 'action_list_approved_matches.csv');
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        onShowNotification(`Exported ${approvedMatches.length} approved matches to action_list.csv.`, 'success');
+    };
+
+    const ReviewItem = ({ item }) => (
+        <div className="bg-white p-6 rounded-xl shadow-md mb-4 border-l-4 border-indigo-500">
+            <div className="flex justify-between items-start mb-4">
+                <h3 className="text-lg font-bold text-gray-800">{item.work.title}</h3>
+                <span className={`text-xs font-semibold px-3 py-1 rounded-full ${item.type === 'Candidate' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800'}`}>
+                    {item.type}
+                </span>
+            </div>
+
+            <p className="text-sm text-gray-600 mb-4">
+                Work ISWC: <span className='font-mono text-xs text-indigo-600'>{item.work.iswc}</span> | Writers: {item.work.writers}
+            </p>
+
+            {item.recording ? (
+                <div className="border-t pt-3 mt-3">
+                    <p className="text-sm font-semibold text-gray-700">Candidate Match: <span className='text-indigo-600'>{item.recording.title}</span></p>
+                    <p className="text-xs text-gray-500">Recording ISRC: <span className='font-mono text-xs'>{item.recording.isrc}</span> | Confidence: **{item.confidence}**</p>
+                </div>
+            ) : (
+                <div className="border-t pt-3 mt-3 text-sm text-red-500">
+                    No candidate found (Unmatched). Requires manual research or reject.
+                </div>
+            )}
+
+            <div className="mt-6 flex space-x-3">
+                {item.recording && (
+                    <button
+                        onClick={() => handleAction(item, 'approve')}
+                        disabled={loading}
+                        className="flex items-center bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                    >
+                        <CheckCircle className='w-4 h-4 mr-2' /> Approve
+                    </button>
+                )}
+                {item.recording && (
+                    <button
+                        onClick={() => handleAction(item, 'merge')}
+                        disabled={loading}
+                        className="flex items-center bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                    >
+                        Merge
+                    </button>
+                )}
+                <button
+                    onClick={() => handleAction(item, 'reject')}
+                    disabled={loading}
+                    className="flex items-center bg-gray-200 hover:bg-gray-300 text-gray-800 px-3 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                >
+                    <X className='w-4 h-4 mr-2' /> Reject
+                </button>
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="container mx-auto p-4 md:p-8">
+            <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center"><List className="w-6 h-6 mr-2 text-indigo-600" /> Matching Review Queue</h2>
+
+            <div className="flex justify-between items-center mb-6">
+                <p className="text-xl text-gray-700 font-semibold">{reviewQueue.length} Items to Review</p>
+                <button
+                    onClick={handleExport}
+                    className="flex items-center bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-md"
+                >
+                    <Download className='w-4 h-4 mr-2' /> Export Action List (CSV)
+                </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {reviewQueue.length > 0 ? (
+                    reviewQueue.map((item, index) => <ReviewItem key={item.work.id + index} item={item} />)
+                ) : (
+                    <div className="p-6 col-span-2 bg-green-50 border-l-4 border-green-500 rounded-xl text-green-800">
+                        <p className="font-semibold">Review Queue Clear!</p>
+                        <p className="text-sm">All works are matched or manually marked as unmatched.</p>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+const YoutubeCmsPage = ({ onShowNotification, setYoutubeStatus }) => {
+    const [status, setStatus] = useState('Disconnected');
+    const [loading, setLoading] = useState(false);
+    const [assets, setAssets] = useState([]);
+    
+    const oauthUrl = getOAuthUrl();
+
+    // Use a unique ID for the window reference
+    const OAUTH_WINDOW_NAME = 'YouTubeAuthWindow';
+
+    const handleConnect = () => {
+        setLoading(true);
+        onShowNotification("Initiating YouTube OAuth flow. Please complete the authorization in the new window.", 'info');
+
+        // Open the Google OAuth URL in a new window
+        window.open(oauthUrl, OAUTH_WINDOW_NAME, 'width=600,height=700');
+
+        // Note: In a real server-side flow, the new window would redirect back to YOUR_REDIRECT_URI.
+        // Your server's /oauth2/callback endpoint would catch the code and exchange it for a token.
+        // For this client-side demo, we simulate the token exchange success after a timeout.
+
+        // SIMULATION of successful server-side token exchange and callback
+        setTimeout(() => {
+            setStatus('Connected');
+            setYoutubeStatus('Connected');
+            onShowNotification("Simulated OAuth token exchange successful! Status: Connected.", 'success');
+
+            // Simulate assets fetch immediately after connection
+            setTimeout(() => {
+                setAssets(MOCK_YOUTUBE_ASSETS); // Mocking the assets mirrored from your CMS search
+                setLoading(false);
+            }, 500);
+        }, 3000); // 3-second delay for a realistic "server exchange" feeling
+    };
+
+
+    const handleDisconnect = () => {
+        setStatus('Disconnected');
+        setYoutubeStatus('Ready to Connect');
+        setAssets([]);
+        onShowNotification("YouTube CMS Disconnected.", 'warning');
+    };
+    
+    // Check for required configuration (for demo clarity)
+    const isConfigured = YOUTUBE_OAUTH_CONFIG.client_id !== 'YOUR_CLIENT_ID_GOES_HERE' && YOUTUBE_OAUTH_CONFIG.redirect_uri !== 'YOUR_REDIRECT_URI_GOES_HERE';
+
+
+    return (
+        <div className="container mx-auto p-4 md:p-8">
+            <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center"><Link className="w-6 h-6 mr-2 text-indigo-600" /> YouTube CMS Connectivity (Live Auth Flow)</h2>
+
+            <div className="bg-white p-6 rounded-xl shadow-lg border border-gray-200 mb-8">
+                <div className="flex justify-between items-center mb-4">
+                    <p className="text-lg font-semibold text-gray-800">Connection Status:</p>
+                    <span className={`px-4 py-1 rounded-full text-sm font-bold ${status === 'Connected' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                        {status}
+                    </span>
+                </div>
+
+                {isConfigured ? (
+                    status === 'Disconnected' ? (
+                        <button
+                            onClick={handleConnect}
+                            disabled={loading}
+                            className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-lg focus:outline-none focus:ring-4 focus:ring-red-500 focus:ring-opacity-50 transition duration-200 disabled:opacity-50 flex justify-center items-center"
+                        >
+                            {loading ? <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> : 'Connect YouTube CMS (Initiates OAuth Redirect)'}
+                        </button>
+                    ) : (
+                        <div className="space-y-4">
+                            <div className="p-3 bg-indigo-50 rounded-lg text-sm text-indigo-800 border-l-4 border-indigo-500">
+                                <p className="font-semibold">Content Owner Context:</p>
+                                <p>ID: <span className='font-mono text-xs'>UPLOADER-001</span> | Label: Global Publishing</p>
+                            </div>
+                            <button
+                                onClick={handleDisconnect}
+                                className="w-full bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-3 rounded-lg text-sm transition-colors"
+                            >
+                                Disconnect
+                            </button>
+                        </div>
+                    )
+                ) : (
+                    <div className="p-4 bg-red-50 border-l-4 border-red-500 text-red-800 rounded-lg">
+                        <p className="font-semibold">Configuration Required:</p>
+                        <p className="text-sm mt-1">
+                            Please replace **`YOUR_CLIENT_ID_GOES_HERE`** and **`YOUR_REDIRECT_URI_GOES_HERE`** in the `YOUTUBE_OAUTH_CONFIG` constant with your actual Google Cloud credentials to make the OAuth button live.
+                        </p>
+                        <a href={oauthUrl} target="_blank" rel="noopener noreferrer" className="text-xs mt-2 inline-block text-red-600 hover:underline">
+                            View constructed OAuth URL
+                        </a>
+                    </div>
+                )}
+            </div>
+
+            {status === 'Connected' && (
+                <div className="bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200">
+                    <div className="p-4 bg-gray-50 border-b">
+                        <h3 className="text-lg font-semibold text-gray-700 flex items-center"><FileText className='w-5 h-5 mr-2' /> First 10 Assets List (Simulated from CMS)</h3>
+                        <p className='text-xs text-gray-500'>This data is mocked but represents the structure of your requested mirrored CMS results.</p>
+                    </div>
+                    <table className="min-w-full divide-y divide-gray-200">
+                        <thead className="bg-gray-100">
+                            <tr>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-600 uppercase">Asset ID</th>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-600 uppercase">Title</th>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-600 uppercase hidden sm:table-cell">Type</th>
+                                <th className="p-4 text-left text-xs font-semibold text-gray-600 uppercase">Owner</th>
+                            </tr>
+                        </thead>
+                        <tbody className="bg-white divide-y divide-gray-200">
+                            {assets.map(asset => (
+                                <tr key={asset.id} className="hover:bg-gray-50 transition-colors">
+                                    <td className="p-4 text-sm font-mono text-gray-600">{asset.id}</td>
+                                    <td className="p-4 text-sm font-medium text-gray-800">{asset.title}</td>
+                                    <td className="p-4 text-sm text-gray-600 hidden sm:table-cell">{asset.type}</td>
+                                    <td className="p-4 text-sm text-gray-600">{asset.contentOwner}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    );
+};
+
+
+// --- MAIN APPLICATION COMPONENT ---
+const App = () => {
+    const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [currentRoute, setCurrentRoute] = useState('/login');
+    const [notification, setNotification] = useState({ message: '', type: 'info' });
+
+    const [youtubeStatus, setYoutubeStatus] = useState('Disconnected');
+    const [mlcStatus, setMlcStatus] = useState('Not Connected');
+
+    const { auth, db, userId, loading: firebaseLoading } = useFirebase();
+    const rightsData = useRightsData(db, userId);
+
+    useEffect(() => {
+        if (!firebaseLoading) {
+            if (userId) {
+                setIsAuthenticated(true);
+                if (currentRoute === '/login') {
+                    setCurrentRoute('/dashboard');
+                }
+            } else if (!userId && isAuthenticated) {
+                setIsAuthenticated(false);
+                setCurrentRoute('/login');
+            }
+        }
+    }, [userId, isAuthenticated, firebaseLoading, currentRoute]);
+
+    const navigate = useCallback((path) => {
+        if (path === '/login' && isAuthenticated) {
+             setCurrentRoute('/dashboard');
+             return;
+        }
+        setCurrentRoute(path);
+    }, [isAuthenticated]);
+
+    const handleLoginSuccess = () => {
+        setIsAuthenticated(true);
+        navigate('/dashboard');
+    };
+
+    const handleLogout = async () => {
+        if (auth) {
+            try {
+                await signOut(auth);
+            } catch (error) {
+                console.error("Error during Firebase sign out:", error);
+            }
+        }
+        setIsAuthenticated(false);
+        setNotification({ message: "You have been successfully logged out.", type: "info" });
+        navigate('/login');
+    };
+
+    const showNotification = (message, type = 'info') => {
+        setNotification({ message, type });
+        setTimeout(() => setNotification({ message: '', type: 'info' }), 5000);
+    };
+
+    useEffect(() => {
+        if (currentRoute === '/mlc' && mlcStatus === 'Not Connected') setMlcStatus('Ready to Upload');
+    }, [currentRoute, mlcStatus]);
+
+    const renderContent = () => {
+        if (firebaseLoading || rightsData.loading) {
+            return (
+                <div className="flex flex-col justify-center items-center min-h-screen bg-gray-100">
+                    <svg className="animate-spin h-8 w-8 text-indigo-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                    <p className="text-gray-500 text-lg mt-3">Loading Sovereignty Digital Application and Data...</p>
+                </div>
+            );
+        }
+
+        if (!isAuthenticated) {
+            return <LoginPage onLoginSuccess={handleLoginSuccess} onShowNotification={showNotification} />;
+        }
+
+        let content;
+        switch (currentRoute) {
+            case '/dashboard':
+                content = <DashboardPage data={rightsData} onNavigate={navigate} youtubeStatus={youtubeStatus} mlcStatus={mlcStatus} />;
+                break;
+            case '/songview':
+                content = <SongviewPage onShowNotification={showNotification} />;
+                break;
+            case '/mlc':
+                content = <MlcUploadPage db={db} userId={userId} onShowNotification={showNotification} onNavigate={navigate} setMlcStatus={setMlcStatus} />;
+                break;
+            case '/matches/review':
+                content = <MatchingReviewPage db={db} userId={userId} rightsData={rightsData} onShowNotification={showNotification} />;
+                break;
+            case '/youtube':
+                content = <YoutubeCmsPage onShowNotification={showNotification} setYoutubeStatus={setYoutubeStatus} />;
+                break;
+            default:
+                content = <DashboardPage data={rightsData} onNavigate={navigate} youtubeStatus={youtubeStatus} mlcStatus={mlcStatus} />;
+                break;
+        }
+
+        return (
+            <div className="pt-20 pb-4 min-h-screen bg-gray-100">
+                {content}
+            </div>
+        );
+    };
+
+    return (
+        <div className="font-sans antialiased text-gray-900">
+            {isAuthenticated && userId && (
+                <Header
+                    currentRoute={currentRoute}
+                    onNavigate={navigate}
+                    onLogout={handleLogout}
+                    userName={MOCK_USER.displayName}
+                    userId={userId}
+                />
+            )}
+            <Notification message={notification.message} type={notification.type} onClose={() => setNotification({ message: '', type: 'info' })} />
+            {renderContent()}
+            <script src="https://cdn.tailwindcss.com"></script>
+        </div>
+    );
+};
+
+export default App;
