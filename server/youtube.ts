@@ -107,7 +107,7 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
   }
 }
 
-export async function fetchCMSAssets(maxResults: number = 50): Promise<YouTubeVideo[]> {
+export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeVideo[]> {
   try {
     const contentOwner = await getContentOwner();
     
@@ -117,33 +117,51 @@ export async function fetchCMSAssets(maxResults: number = 50): Promise<YouTubeVi
     }
 
     console.log(`Found Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
+    console.log(`Fetching up to ${maxResults} assets from CMS...`);
     
     const youtubePartner = await getYouTubePartnerClient();
-    
-    const response = await youtubePartner.assets.list({
-      onBehalfOfContentOwner: contentOwner.id,
-      fetchMatchPolicy: 'MATCH_POLICY_MOST_RECENT',
-    });
+    const allAssets: YouTubeVideo[] = [];
+    let pageToken: string | undefined = undefined;
+    let pageCount = 0;
 
-    const assets = response.data.items || [];
-    const videos: YouTubeVideo[] = [];
+    do {
+      const response: any = await youtubePartner.assets.list({
+        onBehalfOfContentOwner: contentOwner.id,
+        fetchMatchPolicy: 'MATCH_POLICY_MOST_RECENT',
+        pageToken: pageToken,
+      });
 
-    for (const asset of assets.slice(0, maxResults)) {
-      if (asset.id && asset.type === 'COMPOSITION') {
-        const metadata = asset.metadata?.find((m: any) => m.title);
-        const notes = metadata?.notes || '';
+      const assets = response.data.items || [];
+      pageCount++;
+      console.log(`  Page ${pageCount}: Retrieved ${assets.length} assets`);
+
+      for (const asset of assets) {
+        if (allAssets.length >= maxResults) break;
         
-        videos.push({
-          id: asset.id,
-          title: metadata?.title || asset.label || 'Untitled',
-          description: notes,
-          publishedAt: asset.metadata?.[0]?.released || new Date().toISOString(),
-          thumbnailUrl: undefined,
-        });
+        if (asset.id && asset.type === 'COMPOSITION') {
+          const metadata = asset.metadata?.find((m: any) => m.title);
+          const notes = metadata?.notes || '';
+          
+          allAssets.push({
+            id: asset.id,
+            title: metadata?.title || asset.label || 'Untitled',
+            description: notes,
+            publishedAt: asset.metadata?.[0]?.released || new Date().toISOString(),
+            thumbnailUrl: undefined,
+          });
+        }
       }
-    }
 
-    return videos;
+      pageToken = response.data.nextPageToken || undefined;
+      
+      if (allAssets.length >= maxResults) {
+        console.log(`  Reached maximum limit of ${maxResults} assets`);
+        break;
+      }
+    } while (pageToken);
+
+    console.log(`✓ Total compositions retrieved: ${allAssets.length}`);
+    return allAssets;
   } catch (error) {
     console.error('Error fetching CMS assets, falling back to personal videos:', error);
     return fetchUserVideos(maxResults);

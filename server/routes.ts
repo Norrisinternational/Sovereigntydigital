@@ -84,7 +84,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/youtube/sync", async (req, res) => {
     try {
       console.log('=== Starting YouTube Sync ===');
-      const videos = await fetchCMSAssets(20);
+      const maxResults = req.body.maxResults || 500;
+      const videos = await fetchCMSAssets(maxResults);
       console.log(`Retrieved ${videos.length} assets/videos from YouTube`);
       
       if (videos.length === 0) {
