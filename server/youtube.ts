@@ -41,15 +41,24 @@ async function getAccessToken() {
   return accessToken;
 }
 
-export async function getUncachableYouTubeClient() {
-  const accessToken = await getAccessToken();
-  
+function getOAuth2Client(accessToken: string) {
   const oauth2Client = new google.auth.OAuth2();
   oauth2Client.setCredentials({
     access_token: accessToken,
   });
-  
-  return google.youtube({ version: 'v3', auth: oauth2Client });
+  return oauth2Client;
+}
+
+export async function getUncachableYouTubeClient() {
+  const accessToken = await getAccessToken();
+  const auth = getOAuth2Client(accessToken);
+  return google.youtube({ version: 'v3', auth });
+}
+
+export async function getYouTubePartnerClient() {
+  const accessToken = await getAccessToken();
+  const auth = getOAuth2Client(accessToken);
+  return google.youtubePartner({ version: 'v1', auth } as any);
 }
 
 export interface YouTubeVideo {
@@ -58,6 +67,87 @@ export interface YouTubeVideo {
   description: string;
   publishedAt: string;
   thumbnailUrl?: string;
+}
+
+export interface ContentOwnerInfo {
+  id: string;
+  displayName: string;
+}
+
+export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
+  try {
+    console.log('Attempting to fetch Content Owner information...');
+    const youtubePartner = await getYouTubePartnerClient();
+    
+    const response = await youtubePartner.contentOwners.list({
+      fetchMine: true,
+    });
+
+    console.log('Content Owner API response:', JSON.stringify(response.data, null, 2));
+
+    const contentOwner = response.data.items?.[0];
+    if (!contentOwner || !contentOwner.id) {
+      console.log('No Content Owner found in response');
+      return null;
+    }
+
+    console.log(`✓ Content Owner found: ${contentOwner.displayName} (${contentOwner.id})`);
+    return {
+      id: contentOwner.id,
+      displayName: contentOwner.displayName || 'Unknown',
+    };
+  } catch (error: any) {
+    console.error('Error fetching content owner:');
+    console.error('  Error message:', error.message);
+    console.error('  Error code:', error.code);
+    if (error.response?.data) {
+      console.error('  Response data:', JSON.stringify(error.response.data, null, 2));
+    }
+    return null;
+  }
+}
+
+export async function fetchCMSAssets(maxResults: number = 50): Promise<YouTubeVideo[]> {
+  try {
+    const contentOwner = await getContentOwner();
+    
+    if (!contentOwner) {
+      console.log('No Content Manager access detected, falling back to personal channel videos');
+      return fetchUserVideos(maxResults);
+    }
+
+    console.log(`Found Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
+    
+    const youtubePartner = await getYouTubePartnerClient();
+    
+    const response = await youtubePartner.assets.list({
+      onBehalfOfContentOwner: contentOwner.id,
+      fetchMatchPolicy: 'MATCH_POLICY_MOST_RECENT',
+    });
+
+    const assets = response.data.items || [];
+    const videos: YouTubeVideo[] = [];
+
+    for (const asset of assets.slice(0, maxResults)) {
+      if (asset.id && asset.type === 'COMPOSITION') {
+        const metadata = asset.metadata?.find((m: any) => m.title);
+        const notes = metadata?.notes || '';
+        
+        videos.push({
+          id: asset.id,
+          title: metadata?.title || asset.label || 'Untitled',
+          description: notes,
+          publishedAt: asset.metadata?.[0]?.released || new Date().toISOString(),
+          thumbnailUrl: undefined,
+        });
+      }
+    }
+
+    return videos;
+  } catch (error) {
+    console.error('Error fetching CMS assets, falling back to personal videos:', error);
+    return fetchUserVideos(maxResults);
+  }
 }
 
 export async function fetchUserVideos(maxResults: number = 50): Promise<YouTubeVideo[]> {

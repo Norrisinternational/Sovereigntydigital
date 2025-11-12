@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema } from "@shared/schema";
-import { fetchUserVideos } from "./youtube";
+import { fetchCMSAssets } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -83,7 +83,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/youtube/sync", async (req, res) => {
     try {
-      const videos = await fetchUserVideos(20);
+      console.log('=== Starting YouTube Sync ===');
+      const videos = await fetchCMSAssets(20);
+      console.log(`Retrieved ${videos.length} assets/videos from YouTube`);
+      
+      if (videos.length === 0) {
+        return res.json({ 
+          message: 'No videos found. Please ensure your YouTube account is properly connected.',
+          synced: 0,
+          total: 0 
+        });
+      }
       
       const synced = [];
       for (const video of videos) {
@@ -112,18 +122,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
             synchronizationRights,
             ownershipStatus,
           });
+          console.log(`✓ Created composition: ${composition.title}`);
           synced.push(composition);
+        } else {
+          console.log(`Skipping existing composition: ${video.title}`);
         }
       }
       
+      console.log(`=== Sync complete: ${synced.length} new compositions ===`);
       res.json({ 
         message: `Synced ${synced.length} new videos`,
         synced: synced.length,
         total: videos.length 
       });
-    } catch (error) {
-      console.error('Error syncing YouTube:', error);
-      res.status(500).json({ error: 'Failed to sync YouTube data' });
+    } catch (error: any) {
+      console.error('Error syncing YouTube:');
+      console.error('  Message:', error.message);
+      console.error('  Code:', error.code);
+      if (error.response?.data) {
+        console.error('  Response:', JSON.stringify(error.response.data, null, 2));
+      }
+      
+      const errorMessage = error.code === 403 
+        ? 'YouTube API quota exceeded. Please try again later.'
+        : 'Failed to sync YouTube data. Please check your connection and try again.';
+      
+      res.status(500).json({ error: errorMessage });
     }
   });
 
