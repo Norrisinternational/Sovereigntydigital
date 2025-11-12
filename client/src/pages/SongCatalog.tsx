@@ -64,6 +64,7 @@ export default function SongCatalog() {
           {compositions.map((song) => (
             <SongCard
               key={song.id}
+              compositionId={song.id}
               title={song.title}
               ytAssetId={song.ytAssetId}
               iswc={song.iswc || undefined}
@@ -72,6 +73,10 @@ export default function SongCatalog() {
               performanceRights={song.performanceRights}
               synchronizationRights={song.synchronizationRights}
               ownershipStatus={song.ownershipStatus as any}
+              bmiStatus={song.bmiStatus || undefined}
+              bmiNotes={song.bmiNotes || undefined}
+              mlcStatus={song.mlcStatus || undefined}
+              mlcNotes={song.mlcNotes || undefined}
               onViewDetails={() => setLocation(`/song/${song.id}`)}
             />
           ))}

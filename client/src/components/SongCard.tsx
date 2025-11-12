@@ -1,11 +1,13 @@
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "./StatusBadge";
-import { Eye, MoreVertical } from "lucide-react";
+import VerificationDialog, { getVerificationBadge } from "./VerificationDialog";
+import { Eye, MoreVertical, Shield } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 interface SongCardProps {
+  compositionId: string;
   title: string;
   ytAssetId: string;
   iswc?: string;
@@ -14,10 +16,15 @@ interface SongCardProps {
   performanceRights: number;
   synchronizationRights: number;
   ownershipStatus: "conflict" | "insufficient" | "complete";
+  bmiStatus?: string;
+  bmiNotes?: string;
+  mlcStatus?: string;
+  mlcNotes?: string;
   onViewDetails?: () => void;
 }
 
 export default function SongCard({
+  compositionId,
   title,
   ytAssetId,
   iswc,
@@ -26,14 +33,35 @@ export default function SongCard({
   performanceRights,
   synchronizationRights,
   ownershipStatus,
+  bmiStatus,
+  bmiNotes,
+  mlcStatus,
+  mlcNotes,
   onViewDetails,
 }: SongCardProps) {
   const [showAllWriters, setShowAllWriters] = useState(false);
+  const [verifyDialogOpen, setVerifyDialogOpen] = useState(false);
+  const [verifyPlatform, setVerifyPlatform] = useState<"bmi" | "mlc">("bmi");
   
   const displayWriters = showAllWriters ? writers : writers.slice(0, 3);
   
+  const handleVerify = (platform: "bmi" | "mlc") => {
+    setVerifyPlatform(platform);
+    setVerifyDialogOpen(true);
+  };
+  
   return (
-    <Card className="hover-elevate" data-testid={`card-song-${ytAssetId}`}>
+    <>
+      <VerificationDialog
+        open={verifyDialogOpen}
+        onOpenChange={setVerifyDialogOpen}
+        compositionId={compositionId}
+        songTitle={title}
+        platform={verifyPlatform}
+        currentStatus={verifyPlatform === "bmi" ? bmiStatus : mlcStatus}
+        currentNotes={verifyPlatform === "bmi" ? bmiNotes : mlcNotes}
+      />
+      <Card className="hover-elevate" data-testid={`card-song-${ytAssetId}`}>
       <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 pb-2">
         <CardTitle className="text-lg font-semibold line-clamp-2">{title}</CardTitle>
         <StatusBadge status={ownershipStatus} />
@@ -70,40 +98,82 @@ export default function SongCard({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 pt-2 text-xs">
-          <div>
-            <div className="text-muted-foreground">Mechanical</div>
-            <div className={cn(
-              "font-semibold",
-              mechanicalRights > 100 && "text-ownership-conflict",
-              mechanicalRights < 100 && "text-ownership-insufficient",
-              mechanicalRights === 100 && "text-ownership-complete"
-            )}>
-              {mechanicalRights}%
+        <div className="space-y-3">
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div>
+              <div className="text-muted-foreground">Mechanical</div>
+              <div className={cn(
+                "font-semibold",
+                mechanicalRights > 100 && "text-ownership-conflict",
+                mechanicalRights < 100 && "text-ownership-insufficient",
+                mechanicalRights === 100 && "text-ownership-complete"
+              )}>
+                {mechanicalRights}%
+              </div>
+            </div>
+            <div>
+              <div className="text-muted-foreground">Performance</div>
+              <div className={cn(
+                "font-semibold",
+                performanceRights > 100 && "text-ownership-conflict",
+                performanceRights < 100 && "text-ownership-insufficient",
+                performanceRights === 100 && "text-ownership-complete"
+              )}>
+                {performanceRights}%
+              </div>
+            </div>
+            <div>
+              <div className="text-muted-foreground">Sync</div>
+              <div className={cn(
+                "font-semibold",
+                synchronizationRights > 100 && "text-ownership-conflict",
+                synchronizationRights < 100 && "text-ownership-insufficient",
+                synchronizationRights === 100 && "text-ownership-complete"
+              )}>
+                {synchronizationRights}%
+              </div>
             </div>
           </div>
-          <div>
-            <div className="text-muted-foreground">Performance</div>
-            <div className={cn(
-              "font-semibold",
-              performanceRights > 100 && "text-ownership-conflict",
-              performanceRights < 100 && "text-ownership-insufficient",
-              performanceRights === 100 && "text-ownership-complete"
-            )}>
-              {performanceRights}%
-            </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleVerify("bmi")}
+              data-testid="button-verify-bmi"
+              className="flex-1 min-w-0 text-xs h-7"
+            >
+              <Shield className="w-3 h-3 mr-1" />
+              BMI
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleVerify("mlc")}
+              data-testid="button-verify-mlc"
+              className="flex-1 min-w-0 text-xs h-7"
+            >
+              <Shield className="w-3 h-3 mr-1" />
+              MLC
+            </Button>
           </div>
-          <div>
-            <div className="text-muted-foreground">Sync</div>
-            <div className={cn(
-              "font-semibold",
-              synchronizationRights > 100 && "text-ownership-conflict",
-              synchronizationRights < 100 && "text-ownership-insufficient",
-              synchronizationRights === 100 && "text-ownership-complete"
-            )}>
-              {synchronizationRights}%
+
+          {(bmiStatus || mlcStatus) && (
+            <div className="flex flex-wrap gap-2 text-xs">
+              {bmiStatus && (
+                <div className="flex items-center gap-1">
+                  <span className="text-muted-foreground">BMI:</span>
+                  {getVerificationBadge(bmiStatus)}
+                </div>
+              )}
+              {mlcStatus && (
+                <div className="flex items-center gap-1">
+                  <span className="text-muted-foreground">MLC:</span>
+                  {getVerificationBadge(mlcStatus)}
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
       </CardContent>
       <CardFooter className="flex justify-between gap-2 pt-0">
@@ -126,5 +196,6 @@ export default function SongCard({
         </Button>
       </CardFooter>
     </Card>
+    </>
   );
 }
