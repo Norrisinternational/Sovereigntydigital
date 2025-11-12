@@ -151,6 +151,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.patch("/api/compositions/:id/verify/bmi", async (req, res) => {
+    try {
+      const { status, notes } = req.body;
+      
+      if (!status || !['verified', 'conflict', 'not_found', 'pending'].includes(status)) {
+        return res.status(400).json({ error: 'Invalid status. Must be: verified, conflict, not_found, or pending' });
+      }
+
+      const composition = await storage.updateBMIVerification(req.params.id, status, notes);
+      
+      if (!composition) {
+        return res.status(404).json({ error: 'Composition not found' });
+      }
+      
+      res.json(composition);
+    } catch (error) {
+      console.error('Error updating BMI verification:', error);
+      res.status(500).json({ error: 'Failed to update BMI verification' });
+    }
+  });
+
+  app.patch("/api/compositions/:id/verify/mlc", async (req, res) => {
+    try {
+      const { status, notes } = req.body;
+      
+      if (!status || !['verified', 'conflict', 'not_found', 'pending'].includes(status)) {
+        return res.status(400).json({ error: 'Invalid status. Must be: verified, conflict, not_found, or pending' });
+      }
+
+      const composition = await storage.updateMLCVerification(req.params.id, status, notes);
+      
+      if (!composition) {
+        return res.status(404).json({ error: 'Composition not found' });
+      }
+      
+      res.json(composition);
+    } catch (error) {
+      console.error('Error updating MLC verification:', error);
+      res.status(500).json({ error: 'Failed to update MLC verification' });
+    }
+  });
+
   app.delete("/api/compositions/:id", async (req, res) => {
     try {
       await storage.deleteClaimersForComposition(req.params.id);

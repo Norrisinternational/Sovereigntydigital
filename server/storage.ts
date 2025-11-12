@@ -13,6 +13,8 @@ export interface IStorage {
   getCompositionByYtAssetId(ytAssetId: string): Promise<Composition | undefined>;
   createComposition(composition: InsertComposition): Promise<Composition>;
   updateComposition(id: string, composition: Partial<InsertComposition>): Promise<Composition | undefined>;
+  updateBMIVerification(id: string, status: string, notes?: string): Promise<Composition | undefined>;
+  updateMLCVerification(id: string, status: string, notes?: string): Promise<Composition | undefined>;
   deleteComposition(id: string): Promise<boolean>;
   searchCompositions(query: string): Promise<Composition[]>;
   filterCompositionsByStatus(status: string): Promise<Composition[]>;
@@ -61,6 +63,30 @@ export class PostgresStorage implements IStorage {
   async updateComposition(id: string, updates: Partial<InsertComposition>): Promise<Composition | undefined> {
     const result = await db.update(compositions)
       .set(updates)
+      .where(eq(compositions.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async updateBMIVerification(id: string, status: string, notes?: string): Promise<Composition | undefined> {
+    const result = await db.update(compositions)
+      .set({
+        bmiStatus: status,
+        bmiVerifiedAt: new Date(),
+        bmiNotes: notes || null,
+      })
+      .where(eq(compositions.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async updateMLCVerification(id: string, status: string, notes?: string): Promise<Composition | undefined> {
+    const result = await db.update(compositions)
+      .set({
+        mlcStatus: status,
+        mlcVerifiedAt: new Date(),
+        mlcNotes: notes || null,
+      })
       .where(eq(compositions.id, id))
       .returning();
     return result[0];

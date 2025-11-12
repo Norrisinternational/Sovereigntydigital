@@ -20,6 +20,12 @@ export const compositions = pgTable("compositions", {
   performanceRights: real("performance_rights").notNull(),
   synchronizationRights: real("synchronization_rights").notNull(),
   ownershipStatus: text("ownership_status").notNull(),
+  bmiStatus: text("bmi_status"),
+  bmiVerifiedAt: timestamp("bmi_verified_at"),
+  bmiNotes: text("bmi_notes"),
+  mlcStatus: text("mlc_status"),
+  mlcVerifiedAt: timestamp("mlc_verified_at"),
+  mlcNotes: text("mlc_notes"),
   createdAt: timestamp("created_at").notNull().default(sql`now()`),
 });
 
