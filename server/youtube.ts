@@ -55,10 +55,8 @@ export async function getUncachableYouTubeClient() {
   return google.youtube({ version: 'v3', auth });
 }
 
-export async function getYouTubePartnerClient() {
-  const accessToken = await getAccessToken();
-  const auth = getOAuth2Client(accessToken);
-  return google.youtubePartner({ version: 'v1', auth } as any);
+export async function getYouTubePartnerAccessToken() {
+  return await getAccessToken();
 }
 
 export interface YouTubeVideo {
@@ -77,15 +75,25 @@ export interface ContentOwnerInfo {
 export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
   try {
     console.log('Attempting to fetch Content Owner information...');
-    const youtubePartner = await getYouTubePartnerClient();
+    const accessToken = await getYouTubePartnerAccessToken();
     
-    const response = await youtubePartner.contentOwners.list({
-      fetchMine: true,
+    const response = await fetch('https://youtubepartner.googleapis.com/youtube/partner/v1/contentOwners?fetchMine=true', {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Accept': 'application/json',
+      },
     });
 
-    console.log('Content Owner API response:', JSON.stringify(response.data, null, 2));
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('Content Owner API error:', response.status, errorText);
+      return null;
+    }
 
-    const contentOwner = response.data.items?.[0];
+    const data = await response.json();
+    console.log('Content Owner API response:', JSON.stringify(data, null, 2));
+
+    const contentOwner = data.items?.[0];
     if (!contentOwner || !contentOwner.id) {
       console.log('No Content Owner found in response');
       return null;
@@ -100,9 +108,6 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
     console.error('Error fetching content owner:');
     console.error('  Error message:', error.message);
     console.error('  Error code:', error.code);
-    if (error.response?.data) {
-      console.error('  Response data:', JSON.stringify(error.response.data, null, 2));
-    }
     return null;
   }
 }
@@ -119,19 +124,34 @@ export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeV
     console.log(`Found Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
     console.log(`Fetching up to ${maxResults} assets from CMS...`);
     
-    const youtubePartner = await getYouTubePartnerClient();
+    const accessToken = await getYouTubePartnerAccessToken();
     const allAssets: YouTubeVideo[] = [];
     let pageToken: string | undefined = undefined;
     let pageCount = 0;
 
     do {
-      const response: any = await youtubePartner.assets.list({
-        onBehalfOfContentOwner: contentOwner.id,
-        fetchMatchPolicy: 'MATCH_POLICY_MOST_RECENT',
-        pageToken: pageToken,
+      const url = new URL('https://youtubepartner.googleapis.com/youtube/partner/v1/assets');
+      url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      url.searchParams.append('fetchMatchPolicy', 'MATCH_POLICY_MOST_RECENT');
+      if (pageToken) {
+        url.searchParams.append('pageToken', pageToken);
+      }
+
+      const response = await fetch(url.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
       });
 
-      const assets = response.data.items || [];
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('Assets API error:', response.status, errorText);
+        break;
+      }
+
+      const data = await response.json();
+      const assets = data.items || [];
       pageCount++;
       console.log(`  Page ${pageCount}: Retrieved ${assets.length} assets`);
 
@@ -152,7 +172,7 @@ export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeV
         }
       }
 
-      pageToken = response.data.nextPageToken || undefined;
+      pageToken = data.nextPageToken || undefined;
       
       if (allAssets.length >= maxResults) {
         console.log(`  Reached maximum limit of ${maxResults} assets`);
