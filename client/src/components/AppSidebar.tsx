@@ -9,7 +9,7 @@ import {
   SidebarMenuItem,
   SidebarHeader,
 } from "@/components/ui/sidebar";
-import { LayoutDashboard, Music2, AlertTriangle, Globe, Settings } from "lucide-react";
+import { LayoutDashboard, Music2, AlertTriangle, Globe, Settings, Database } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
 const menuItems = [
@@ -22,6 +22,11 @@ const menuItems = [
     title: "Song Catalog",
     url: "/catalog",
     icon: Music2,
+  },
+  {
+    title: "Integrations",
+    url: "/integrations",
+    icon: Database,
   },
   {
     title: "Ownership Conflicts",

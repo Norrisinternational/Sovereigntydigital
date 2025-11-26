@@ -71,7 +71,7 @@ export default function Integrations() {
   const searchMutation = useMutation({
     mutationFn: async (title: string): Promise<SearchResponse> => {
       const response = await apiRequest("POST", "/api/search/all", { title });
-      return response as unknown as SearchResponse;
+      return response.json();
     },
   });
 

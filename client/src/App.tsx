@@ -10,6 +10,7 @@ import Dashboard from "@/pages/Dashboard";
 import SongCatalog from "@/pages/SongCatalog";
 import SongDetail from "@/pages/SongDetail";
 import Conflicts from "@/pages/Conflicts";
+import Integrations from "@/pages/Integrations";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -19,6 +20,7 @@ function Router() {
       <Route path="/catalog" component={SongCatalog} />
       <Route path="/song/:id" component={SongDetail} />
       <Route path="/conflicts" component={Conflicts} />
+      <Route path="/integrations" component={Integrations} />
       <Route path="/territories">
         <div className="space-y-6">
           <h1 className="text-3xl font-bold">Territory Map</h1>
