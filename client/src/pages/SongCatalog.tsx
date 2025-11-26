@@ -1,6 +1,7 @@
 import SearchBar from "@/components/SearchBar";
 import FilterBar, { type FilterOption } from "@/components/FilterBar";
 import SongCard from "@/components/SongCard";
+import GlobalSearch from "@/components/GlobalSearch";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -40,10 +41,13 @@ export default function SongCatalog() {
             {compositions.length} song{compositions.length !== 1 ? 's' : ''} in your catalog
           </p>
         </div>
-        <Button data-testid="button-add-song" onClick={() => console.log('Add song functionality coming soon')}>
-          <Plus className="w-4 h-4 mr-2" />
-          Add Song
-        </Button>
+        <div className="flex gap-2">
+          <GlobalSearch />
+          <Button data-testid="button-add-song" onClick={() => console.log('Add song functionality coming soon')}>
+            <Plus className="w-4 h-4 mr-2" />
+            Add Song
+          </Button>
+        </div>
       </div>
 
       <div className="space-y-4">
