@@ -160,21 +160,22 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
   try {
     await getMLCAccessToken();
 
-    if (!cachedToken) {
-      console.error('No cached token available');
+    if (!cachedToken || !cachedToken.idToken) {
+      console.error('No cached idToken available');
       return [];
     }
 
-    // Build search body
-    const searchQuery: { title?: string; writers?: { writerFirstName?: string; writerLastName?: string }[] } = {};
-    
-    if (title) {
-      searchQuery.title = title;
+    // MLC API requires both title and at least one writer for search
+    // If no writers provided, we can't perform a search
+    if (!writers || writers.length === 0) {
+      console.log('MLC API requires at least one writer for search. Skipping search.');
+      return [];
     }
 
-    // Parse writers into first/last names if provided
-    if (writers && writers.length > 0) {
-      searchQuery.writers = writers.map(name => {
+    // Build search body - MLC requires both title and writers
+    const searchQuery: { title: string; writers: { writerFirstName?: string; writerLastName?: string }[] } = {
+      title: title,
+      writers: writers.map(name => {
         const parts = name.trim().split(/\s+/);
         if (parts.length === 1) {
           return { writerLastName: parts[0] };
@@ -183,50 +184,41 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
           writerFirstName: parts[0],
           writerLastName: parts.slice(1).join(' '),
         };
-      });
-    }
+      }),
+    };
 
-    console.log(`Searching MLC for: "${title}"`, writers ? `with writers: ${writers.join(', ')}` : '');
+    console.log(`Searching MLC for: "${title}" with writers: ${writers.join(', ')}`);
 
-    // The MLC API appears to have issues with their OAuth implementation
-    // Try both accessToken and idToken approaches
-    const tokensToTry = [cachedToken.token, cachedToken.idToken].filter(Boolean);
+    // Use idToken as the Bearer token (per MLC API documentation)
+    const requestBody = JSON.stringify(searchQuery);
+    console.log('MLC search request body:', requestBody);
     
-    for (const token of tokensToTry) {
-      console.log(`Trying MLC search with token type: ${token === cachedToken.idToken ? 'idToken' : 'accessToken'}`);
-      
-      const response = await fetch('https://public-api.themlc.com/search/songcode', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(searchQuery),
-      });
+    const response = await fetch('https://public-api.themlc.com/search/songcode', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${cachedToken.idToken}`,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: requestBody,
+    });
 
-      if (response.ok) {
-        const results: MLCWorkSearchResult[] = await response.json();
+    const responseText = await response.text();
+    console.log('MLC search response status:', response.status);
+    console.log('MLC search response body:', responseText.substring(0, 500));
+
+    if (response.ok) {
+      try {
+        const results: MLCWorkSearchResult[] = JSON.parse(responseText);
         console.log(`✓ MLC search returned ${results.length} results`);
         return results;
+      } catch (e) {
+        console.error('Failed to parse MLC search response:', e);
+        return [];
       }
-
-      const responseText = await response.text();
-      console.log(`MLC search response status: ${response.status}`, responseText.substring(0, 200));
-      
-      // If 401/403, try the next token
-      if (response.status === 401 || response.status === 403) {
-        continue;
-      }
-      
-      // For other errors, stop trying
-      console.error('MLC search failed:', response.status, responseText);
-      break;
     }
 
-    // Note: The MLC Public Search API may require additional setup or approval
-    // Contact publicapi@themlc.com if authentication continues to fail
-    console.log('MLC API authentication issues - you may need to contact publicapi@themlc.com for API access');
+    console.error('MLC search failed:', response.status, responseText);
     return [];
   } catch (error: any) {
     console.error('MLC search error:', error.message);
@@ -236,13 +228,19 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
 
 export async function getMLCWorkDetails(mlcSongCode: string): Promise<MLCWork | null> {
   try {
-    const accessToken = await getMLCAccessToken();
+    await getMLCAccessToken();
+
+    if (!cachedToken || !cachedToken.idToken) {
+      console.error('No cached idToken available');
+      return null;
+    }
 
     console.log(`Fetching MLC work details for: ${mlcSongCode}`);
 
+    // Use idToken as the Bearer token (per MLC API documentation)
     const response = await fetch(`https://public-api.themlc.com/work/id/${mlcSongCode}`, {
       headers: {
-        'Authorization': `Bearer ${accessToken}`,
+        'Authorization': `Bearer ${cachedToken.idToken}`,
         'Accept': 'application/json',
       },
     });
@@ -268,7 +266,12 @@ export async function getMLCWorkDetails(mlcSongCode: string): Promise<MLCWork | 
 
 export async function searchMLCRecordings(title: string, artist?: string, isrc?: string): Promise<MLCRecording[]> {
   try {
-    const accessToken = await getMLCAccessToken();
+    await getMLCAccessToken();
+
+    if (!cachedToken || !cachedToken.idToken) {
+      console.error('No cached idToken available');
+      return [];
+    }
 
     const searchBody: { title?: string; artist?: string; isrc?: string } = {};
     if (title) searchBody.title = title;
@@ -277,10 +280,11 @@ export async function searchMLCRecordings(title: string, artist?: string, isrc?:
 
     console.log(`Searching MLC recordings:`, searchBody);
 
+    // Use idToken as the Bearer token (per MLC API documentation)
     const response = await fetch('https://public-api.themlc.com/search/recordings', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${accessToken}`,
+        'Authorization': `Bearer ${cachedToken.idToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(searchBody),
@@ -305,14 +309,20 @@ export async function getMultipleMLCWorks(mlcSongCodes: string[]): Promise<MLCWo
   try {
     if (mlcSongCodes.length === 0) return [];
 
-    const accessToken = await getMLCAccessToken();
+    await getMLCAccessToken();
+
+    if (!cachedToken || !cachedToken.idToken) {
+      console.error('No cached idToken available');
+      return [];
+    }
 
     console.log(`Fetching ${mlcSongCodes.length} MLC works...`);
 
+    // Use idToken as the Bearer token (per MLC API documentation)
     const response = await fetch('https://public-api.themlc.com/works', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${accessToken}`,
+        'Authorization': `Bearer ${cachedToken.idToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(mlcSongCodes.map(code => ({ mlcsongCode: code }))),

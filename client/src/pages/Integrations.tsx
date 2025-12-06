@@ -65,12 +65,13 @@ interface MLCWorkDetails {
 
 export default function Integrations() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [writerQuery, setWriterQuery] = useState("");
   const [selectedWork, setSelectedWork] = useState<MLCResult | null>(null);
   const [workDetails, setWorkDetails] = useState<MLCWorkDetails | null>(null);
 
   const searchMutation = useMutation({
-    mutationFn: async (title: string): Promise<SearchResponse> => {
-      const response = await apiRequest("POST", "/api/search/all", { title });
+    mutationFn: async ({ title, writers }: { title: string; writers?: string[] }): Promise<SearchResponse> => {
+      const response = await apiRequest("POST", "/api/search/all", { title, writers });
       return response.json();
     },
   });
@@ -90,7 +91,8 @@ export default function Integrations() {
     if (searchQuery.trim()) {
       setWorkDetails(null);
       setSelectedWork(null);
-      searchMutation.mutate(searchQuery.trim());
+      const writers = writerQuery.trim() ? writerQuery.split(',').map(w => w.trim()).filter(Boolean) : undefined;
+      searchMutation.mutate({ title: searchQuery.trim(), writers });
     }
   };
 
@@ -175,27 +177,40 @@ export default function Integrations() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex gap-2">
-            <Input
-              placeholder="Enter song title (e.g., 'Yesterday', 'Bohemian Rhapsody')..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-              data-testid="input-integration-search"
-              className="flex-1"
-            />
-            <Button 
-              onClick={handleSearch} 
-              disabled={searchMutation.isPending || !searchQuery.trim()}
-              data-testid="button-integration-search"
-            >
-              {searchMutation.isPending ? (
-                <Loader2 className="w-4 h-4 animate-spin mr-2" />
-              ) : (
-                <Search className="w-4 h-4 mr-2" />
-              )}
-              Search
-            </Button>
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <Input
+                placeholder="Song title (e.g., 'Shape of You')"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+                data-testid="input-integration-search"
+                className="flex-1"
+              />
+              <Button 
+                onClick={handleSearch} 
+                disabled={searchMutation.isPending || !searchQuery.trim()}
+                data-testid="button-integration-search"
+              >
+                {searchMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                ) : (
+                  <Search className="w-4 h-4 mr-2" />
+                )}
+                Search
+              </Button>
+            </div>
+            <div className="flex gap-2 items-center">
+              <Input
+                placeholder="Writer name (required for MLC, e.g., 'Ed Sheeran')"
+                value={writerQuery}
+                onChange={(e) => setWriterQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+                data-testid="input-integration-writer"
+                className="flex-1"
+              />
+              <span className="text-xs text-muted-foreground whitespace-nowrap">Required for MLC</span>
+            </div>
           </div>
 
           {searchMutation.data && (
@@ -219,7 +234,7 @@ export default function Integrations() {
                     Searches the Mechanical Licensing Collective database for song registrations and ownership shares.
                     {searchMutation.data.mlc.count === 0 && (
                       <span className="block mt-1 text-yellow-600 dark:text-yellow-400">
-                        Note: If no results appear, the MLC API may need additional authorization. Contact publicapi@themlc.com for access.
+                        Note: MLC search requires both a song title AND a writer name. Please enter a writer name above to search MLC.
                       </span>
                     )}
                   </p>
