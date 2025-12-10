@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertCompositionSchema, insertClaimerSchema } from "@shared/schema";
+import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema } from "@shared/schema";
 import { fetchCMSAssets } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
@@ -127,6 +127,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
           });
           console.log(`✓ Created composition: ${composition.title}`);
           synced.push(composition);
+          
+          // Create alert if composition has conflict or insufficient claims
+          if (ownershipStatus === 'conflict') {
+            await storage.createAlert({
+              compositionId: composition.id,
+              type: 'conflict',
+              message: `Ownership conflict detected: "${composition.title}" has claims exceeding 100%`,
+            });
+          } else if (ownershipStatus === 'insufficient') {
+            await storage.createAlert({
+              compositionId: composition.id,
+              type: 'warning',
+              message: `Insufficient claims: "${composition.title}" has claims below 100%`,
+            });
+          }
         } else {
           console.log(`Skipping existing composition: ${video.title}`);
         }
@@ -405,6 +420,126 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Composition lookup error:', error.message);
       res.status(500).json({ error: 'Failed to lookup composition' });
+    }
+  });
+
+  // Alerts API
+  app.get("/api/alerts", async (req, res) => {
+    try {
+      const alerts = await storage.getAlerts();
+      res.json(alerts);
+    } catch (error) {
+      console.error('Error fetching alerts:', error);
+      res.status(500).json({ error: 'Failed to fetch alerts' });
+    }
+  });
+
+  app.get("/api/alerts/unread", async (req, res) => {
+    try {
+      const alerts = await storage.getUnreadAlerts();
+      res.json(alerts);
+    } catch (error) {
+      console.error('Error fetching unread alerts:', error);
+      res.status(500).json({ error: 'Failed to fetch unread alerts' });
+    }
+  });
+
+  app.post("/api/alerts", async (req, res) => {
+    try {
+      const validatedData = insertAlertSchema.parse({
+        ...req.body,
+        compositionId: req.body.compositionId || null,
+      });
+
+      const alert = await storage.createAlert(validatedData);
+      
+      res.status(201).json(alert);
+    } catch (error: any) {
+      console.error('Error creating alert:', error);
+      if (error.name === 'ZodError') {
+        return res.status(400).json({ error: 'Invalid alert data', details: error.errors });
+      }
+      res.status(500).json({ error: 'Failed to create alert' });
+    }
+  });
+
+  app.patch("/api/alerts/:id/read", async (req, res) => {
+    try {
+      const alert = await storage.markAlertAsRead(req.params.id);
+      
+      if (!alert) {
+        return res.status(404).json({ error: 'Alert not found' });
+      }
+      
+      res.json(alert);
+    } catch (error) {
+      console.error('Error marking alert as read:', error);
+      res.status(500).json({ error: 'Failed to mark alert as read' });
+    }
+  });
+
+  app.post("/api/alerts/mark-all-read", async (req, res) => {
+    try {
+      await storage.markAllAlertsAsRead();
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Error marking all alerts as read:', error);
+      res.status(500).json({ error: 'Failed to mark all alerts as read' });
+    }
+  });
+
+  // Contracts API
+  app.get("/api/contracts", async (req, res) => {
+    try {
+      const contracts = await storage.getAllContracts();
+      res.json(contracts);
+    } catch (error) {
+      console.error('Error fetching contracts:', error);
+      res.status(500).json({ error: 'Failed to fetch contracts' });
+    }
+  });
+
+  app.get("/api/compositions/:id/contracts", async (req, res) => {
+    try {
+      const contracts = await storage.getContractsForComposition(req.params.id);
+      res.json(contracts);
+    } catch (error) {
+      console.error('Error fetching contracts:', error);
+      res.status(500).json({ error: 'Failed to fetch contracts' });
+    }
+  });
+
+  app.post("/api/contracts", async (req, res) => {
+    try {
+      const validatedData = insertContractSchema.parse({
+        ...req.body,
+        compositionId: req.body.compositionId === 'none' ? null : req.body.compositionId || null,
+      });
+
+      const contract = await storage.createContract(validatedData);
+      
+      res.status(201).json(contract);
+    } catch (error: any) {
+      console.error('Error creating contract:', error);
+      if (error.name === 'ZodError') {
+        return res.status(400).json({ error: 'Invalid contract data', details: error.errors });
+      }
+      res.status(500).json({ error: 'Failed to create contract' });
+    }
+  });
+
+  app.delete("/api/contracts/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteContract(req.params.id);
+      
+      if (!deleted) {
+        return res.status(404).json({ error: 'Contract not found' });
+      }
+      
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Error deleting contract:', error);
+      res.status(500).json({ error: 'Failed to delete contract' });
     }
   });
 

@@ -6,11 +6,14 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { AlertsDropdown } from "@/components/AlertsDropdown";
 import Dashboard from "@/pages/Dashboard";
 import SongCatalog from "@/pages/SongCatalog";
 import SongDetail from "@/pages/SongDetail";
 import Conflicts from "@/pages/Conflicts";
 import Integrations from "@/pages/Integrations";
+import Territories from "@/pages/Territories";
+import Settings from "@/pages/Settings";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -21,18 +24,8 @@ function Router() {
       <Route path="/song/:id" component={SongDetail} />
       <Route path="/conflicts" component={Conflicts} />
       <Route path="/integrations" component={Integrations} />
-      <Route path="/territories">
-        <div className="space-y-6">
-          <h1 className="text-3xl font-bold">Territory Map</h1>
-          <p className="text-muted-foreground">Coming soon - Global ownership visualization</p>
-        </div>
-      </Route>
-      <Route path="/settings">
-        <div className="space-y-6">
-          <h1 className="text-3xl font-bold">Settings</h1>
-          <p className="text-muted-foreground">Configuration options coming soon</p>
-        </div>
-      </Route>
+      <Route path="/territories" component={Territories} />
+      <Route path="/settings" component={Settings} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -53,7 +46,10 @@ export default function App() {
             <div className="flex flex-col flex-1">
               <header className="flex items-center justify-between p-4 border-b">
                 <SidebarTrigger data-testid="button-sidebar-toggle" />
-                <ThemeToggle />
+                <div className="flex items-center gap-2">
+                  <AlertsDropdown />
+                  <ThemeToggle />
+                </div>
               </header>
               <main className="flex-1 overflow-auto p-6">
                 <Router />

@@ -38,6 +38,36 @@ export const claimers = pgTable("claimers", {
   synchronizationRights: real("synchronization_rights"),
 });
 
+export const territories = pgTable("territories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  compositionId: varchar("composition_id").notNull().references(() => compositions.id),
+  countryCode: text("country_code").notNull(),
+  countryName: text("country_name").notNull(),
+  mechanicalRights: real("mechanical_rights").default(0),
+  performanceRights: real("performance_rights").default(0),
+  synchronizationRights: real("synchronization_rights").default(0),
+  status: text("status").default("active"),
+});
+
+export const contracts = pgTable("contracts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  compositionId: varchar("composition_id").references(() => compositions.id),
+  fileName: text("file_name").notNull(),
+  fileUrl: text("file_url").notNull(),
+  fileType: text("file_type"),
+  uploadedAt: timestamp("uploaded_at").notNull().default(sql`now()`),
+  notes: text("notes"),
+});
+
+export const alerts = pgTable("alerts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  compositionId: varchar("composition_id").references(() => compositions.id),
+  type: text("type").notNull(),
+  message: text("message").notNull(),
+  isRead: text("is_read").default("false"),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -52,9 +82,29 @@ export const insertClaimerSchema = createInsertSchema(claimers).omit({
   id: true,
 });
 
+export const insertTerritorySchema = createInsertSchema(territories).omit({
+  id: true,
+});
+
+export const insertContractSchema = createInsertSchema(contracts).omit({
+  id: true,
+  uploadedAt: true,
+});
+
+export const insertAlertSchema = createInsertSchema(alerts).omit({
+  id: true,
+  createdAt: true,
+});
+
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 export type Composition = typeof compositions.$inferSelect;
 export type InsertComposition = z.infer<typeof insertCompositionSchema>;
 export type Claimer = typeof claimers.$inferSelect;
 export type InsertClaimer = z.infer<typeof insertClaimerSchema>;
+export type Territory = typeof territories.$inferSelect;
+export type InsertTerritory = z.infer<typeof insertTerritorySchema>;
+export type Contract = typeof contracts.$inferSelect;
+export type InsertContract = z.infer<typeof insertContractSchema>;
+export type Alert = typeof alerts.$inferSelect;
+export type InsertAlert = z.infer<typeof insertAlertSchema>;

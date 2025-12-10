@@ -1,7 +1,7 @@
-import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, users, compositions, claimers } from "@shared/schema";
+import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, type Alert, type InsertAlert, type Contract, type InsertContract, users, compositions, claimers, alerts, contracts } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { db } from "./db";
-import { eq, or, ilike, and } from "drizzle-orm";
+import { eq, or, ilike, and, desc } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -23,6 +23,17 @@ export interface IStorage {
   getClaimersForComposition(compositionId: string): Promise<Claimer[]>;
   createClaimer(claimer: InsertClaimer): Promise<Claimer>;
   deleteClaimersForComposition(compositionId: string): Promise<void>;
+  
+  getAlerts(): Promise<Alert[]>;
+  getUnreadAlerts(): Promise<Alert[]>;
+  createAlert(alert: InsertAlert): Promise<Alert>;
+  markAlertAsRead(id: string): Promise<Alert | undefined>;
+  markAllAlertsAsRead(): Promise<void>;
+  
+  getContractsForComposition(compositionId: string): Promise<Contract[]>;
+  getAllContracts(): Promise<Contract[]>;
+  createContract(contract: InsertContract): Promise<Contract>;
+  deleteContract(id: string): Promise<boolean>;
 }
 
 export class PostgresStorage implements IStorage {
@@ -151,6 +162,49 @@ export class PostgresStorage implements IStorage {
 
   async deleteClaimersForComposition(compositionId: string): Promise<void> {
     await db.delete(claimers).where(eq(claimers.compositionId, compositionId));
+  }
+
+  async getAlerts(): Promise<Alert[]> {
+    return await db.select().from(alerts).orderBy(desc(alerts.createdAt));
+  }
+
+  async getUnreadAlerts(): Promise<Alert[]> {
+    return await db.select().from(alerts).where(eq(alerts.isRead, "false")).orderBy(desc(alerts.createdAt));
+  }
+
+  async createAlert(insertAlert: InsertAlert): Promise<Alert> {
+    const result = await db.insert(alerts).values(insertAlert).returning();
+    return result[0];
+  }
+
+  async markAlertAsRead(id: string): Promise<Alert | undefined> {
+    const result = await db.update(alerts)
+      .set({ isRead: "true" })
+      .where(eq(alerts.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async markAllAlertsAsRead(): Promise<void> {
+    await db.update(alerts).set({ isRead: "true" }).where(eq(alerts.isRead, "false"));
+  }
+
+  async getContractsForComposition(compositionId: string): Promise<Contract[]> {
+    return await db.select().from(contracts).where(eq(contracts.compositionId, compositionId)).orderBy(desc(contracts.uploadedAt));
+  }
+
+  async getAllContracts(): Promise<Contract[]> {
+    return await db.select().from(contracts).orderBy(desc(contracts.uploadedAt));
+  }
+
+  async createContract(insertContract: InsertContract): Promise<Contract> {
+    const result = await db.insert(contracts).values(insertContract).returning();
+    return result[0];
+  }
+
+  async deleteContract(id: string): Promise<boolean> {
+    const result = await db.delete(contracts).where(eq(contracts.id, id)).returning();
+    return result.length > 0;
   }
 }
 
