@@ -93,6 +93,7 @@ export default function Dashboard() {
               {recentSongs.map((song) => (
                 <SongCard
                   key={song.id}
+                  compositionId={song.id}
                   title={song.title}
                   ytAssetId={song.ytAssetId}
                   iswc={song.iswc || undefined}
@@ -101,6 +102,8 @@ export default function Dashboard() {
                   performanceRights={song.performanceRights}
                   synchronizationRights={song.synchronizationRights}
                   ownershipStatus={song.ownershipStatus as any}
+                  bmiStatus={song.bmiStatus || undefined}
+                  mlcStatus={song.mlcStatus || undefined}
                   onViewDetails={() => setLocation(`/song/${song.id}`)}
                 />
               ))}
