@@ -1,0 +1,360 @@
+Sending a First Requestbookmark_border
+On this page
+Requirements
+Building a script to send API requests
+Step 1: Create the basic script
+Step 2: Enable user authentication and authorization
+Step 3: Obtain a service
+Step 4: Execute an API request
+Complete application
+client_secrets.json
+Page Summary
+Note: The YouTube Content ID API is intended for use by YouTube content partners and is not accessible to all developers or to all YouTube users. If you do not see the YouTube Content ID API as one of the services listed in the Google API Console, see the YouTube Help Center to learn more about the YouTube Partner Program.
+This step-by-step tutorial explains how to build a script that connects to ContentOwnersService and retrieves information about a given content owner. A complete code sample is provided at the end of the tutorial. While this code is written in Python, client libraries for other popular programming languages are also available.
+
+Requirements
+Python 2.5 or higher
+google-api-python-client
+Building a script to send API requests
+
+The following steps explain how to construct a script to send a YouTube Content ID API request:
+Step 1: Create the basic script
+
+The following script accepts the following command-line parameters and sets values on the global FLAGS variable:
+The content_owner_id parameter is required and identifies the CMS content owner that you are retrieving information about.
+The logging_level parameter specifies the level of logging detail for the script.
+The help parameter causes the script to output a list of the parameters that it understands.
+
+
+#!/usr/bin/python2.6# -*- coding: utf-8 -*-import gflagsimport loggingimport sysimport osfrom datetime import *# Define flags. The gflags module makes it easy to define command-line params# for an application. Run this program with the '--help' argument to see all# of the flags that it understands.FLAGS = gflags.FLAGSgflags.DEFINE_string('content_owner_id', None, ('Required flag. '
+     'Identifies the content owner whose details are printed out.'))gflags.MarkFlagAsRequired('content_owner_id')gflags.DEFINE_enum('logging_level', 'ERROR',
+    ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'],
+    'Set the level of logging detail.')def main(argv):
+  # Let the gflags module process the command-line arguments
+  try:
+    argv = FLAGS(argv)
+  except gflags.FlagsError, e:
+    print '%s\nUsage: %s ARGS\n%s' % (e, argv[0], FLAGS)
+    sys.exit(1)
+
+  # Set the logging according to the command-line flag
+  logging.getLogger().setLevel(getattr(logging, FLAGS.logging_level))if __name__ == '__main__':
+  main(sys.argv)
+
+Code Tutor
+expand_more
+Step 2: Enable user authentication and authorization
+
+In this step, we'll incorporate OAuth 2.0 authorization into the script. This enables the user running the script to authorize the script to perform API requests attributed to the user's account.
+Step 2a: Create a client_secrets.json file
+The YouTube Content ID API requires a client_secrets.json file, which contains information from the API Console, to perform authentication. You also need to register your application. For a more complete explanation of how authentication works see the authentication guide.
+
+
+ {  "web": {    "client_id": "INSERT CLIENT ID HERE",    "client_secret": "INSERT CLIENT SECRET HERE",    "redirect_uris": [],    "auth_uri": "https://accounts.google.com/o/oauth2/auth",    "token_uri": "https://accounts.google.com/o/oauth2/token"  }}
+
+Code Tutor
+expand_more
+Step 2b: Add authentication code to your script
+To enable user authentication and authorization, you need to add the following import statements:
+
+
+from oauth2client.file import Storagefrom oauth2client.client import flow_from_clientsecretsfrom oauth2client.tools import run
+
+Code Tutor
+expand_more
+Next, we'll create a FLOW object using the client secrets configured in step 2a. If the user authorizes our application to submit API requests on the user's behalf, the resulting credentials are stored in a Storage object for later use. The user will need to reauthorize our application if the credentials expire.
+Add the following code to the end of the main function:
+
+
+  # Set up a Flow object to be used if we need to authenticate.
+  FLOW = flow_from_clientsecrets('client_secrets.json',
+      scope='https://www.googleapis.com/auth/youtubepartner',
+      message='error message')
+
+  # The Storage object stores the credentials. If it doesn't exist, or if
+  # the credentials are invalid or expired, run through the native client flow.
+  storage = Storage('yt_partner_api.dat')
+  credentials = storage.get()
+  
+  if (credentials is None or credentials.invalid or
+      credentials.token_expiry <= datetime.now()):
+    credentials = run(FLOW, storage)
+
+Code Tutor
+expand_more
+Step 2c: Create httplib2 object and attach credentials
+After the user authorizes our script, we create an httplib2.Http object, which handles API requests, and attach the authorization credentials to that object.
+Add the following import statement:
+
+
+  import httplib2
+
+Code Tutor
+expand_more
+And add this code to the end of the main function:
+
+
+  # Create httplib2.Http object to handle HTTP requests and
+  # attach auth credentials.
+  http = httplib2.Http()
+  http = credentials.authorize(http)
+
+Code Tutor
+expand_more
+Step 3: Obtain a service
+
+The Python client library's build function constructs a resource that can interact with an API. After the user has authorized our application, we create the service object, which provides methods for interacting with the ContentOwnerService.
+Add the following import statement:
+
+
+from apiclient.discovery import build
+
+Code Tutor
+expand_more
+And add this code at the end of the main function:
+
+
+  service = build("youtubePartner", "v1", http=http, static_discovery=False)
+  contentOwnersService = service.contentOwners()
+
+Code Tutor
+expand_more
+Step 4: Execute an API request
+
+Now, we'll create a service request and execute it. The following code creates and executes a contentOwnersService.get() request, which retrieves information about the specified content owner.
+Add this code at the end of the main function:
+
+
+  # Create and execute get request.
+  request = contentOwnersService.get(contentOwnerId=FLAGS.content_owner_id)
+  content_owner_doc = request.execute(http)
+  print ('Content owner details: id: %s, name: %s, '
+         'notification email: %s') % (
+              content_owner_doc['id'], content_owner_doc['displayName'],
+              content_owner_doc['disputeNotificationEmails'])
+
+Code Tutor
+expand_more
+Complete application
+
+This section shows the complete application with some licensing information and additional comments in the script. There are two ways to run the program:
+This command launches a browser window through which you can authenticate, if necessary, and authorize the application to submit API requests. If you authorize the application, the credentials are automatically relayed back to the script.
+
+python yt_partner_api.py --content_owner_id=CONTENT_OWNER_ID.
+Note: You can find the CONTENT_OWNER_ID value for your account on the Account Settings page in your CMS account. The value is listed as the Partner Code in the account information section on that page.
+This command outputs a URL that you can open in a browser and it also prompts you to enter an authorization code. When you navigate to the URL, that page lets you authorize the application to submit API requests on your behalf. If you grant that authorization, the page displays the authorization code that you need to enter at the prompt to complete the authorization flow.
+
+python yt_partner_api.py --content_owner_id=CONTENT_OWNER_ID --noauth_local_webserver.
+Note: The oauth2clientmodule recognizes the noauth_local_webserver parameter even though the parameter is not mentioned in the script.
+client_secrets.json
+
+
+ {  "web": {    "client_id": "INSERT CLIENT ID HERE",    "client_secret": "INSERT CLIENT SECRET HERE",    "redirect_uris": [],    "auth_uri": "https://accounts.google.com/o/oauth2/auth",    "token_uri": "https://accounts.google.com/o/oauth2/token"  }}
+
+Code Tutor
+expand_more
+yt_partner_api.py
+
+
+#!/usr/bin/python2.6# -*- coding: utf-8 -*-## Licensed under the Apache License, Version 2.0 (the "License");# you may not use this file except in compliance with the License.# You may obtain a copy of the License at##      http://www.apache.org/licenses/LICENSE-2.0## Unless required by applicable law or agreed to in writing, software# distributed under the License is distributed on an "AS IS" BASIS,# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.# See the License for the specific language governing permissions and# limitations under the License."""Simple command-line sample for YouTube Content ID API.Command-line application that retrieves the informationabout given content owner.Usage:  $ python yt_partner_api.py --content_owner_id=[contentOwnerId]  $ python yt_partner_api.py --content_owner_id=[contentOwnerId] --noauth_local_webserverYou can also get help on all the command-line flags the program understandsby running:  $ python yt_partner_api.py --helpTo get detailed log output run:  $ python yt_partner_api.py --logging_level=DEBUG \    --content_owner_id=[contentOwnerId]"""import gflagsimport httplib2import loggingimport sysimport osfrom datetime import *from apiclient.discovery import buildfrom oauth2client.file import Storagefrom oauth2client.client import flow_from_clientsecretsfrom oauth2client.tools import run# Define flags. The gflags module makes it easy to define command-line options# for an application. Run this program with the '--help' argument to see all# of the flags that it understands.FLAGS = gflags.FLAGSgflags.DEFINE_string('content_owner_id', None, ('Required flag. '
+     'Identifies the content owner id whose details are printed out.'))gflags.MarkFlagAsRequired('content_owner_id')gflags.DEFINE_enum('logging_level', 'ERROR',
+    ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'],
+    'Set the level of logging detail.')
+
+  def main(argv):
+  # Let the gflags module process the command-line arguments
+  try:
+    argv = FLAGS(argv)
+  except gflags.FlagsError, e:
+    print '%s\nUsage: %s ARGS\n%s' % (e, argv[0], FLAGS)
+    sys.exit(1)
+  
+  # Set the logging according to the command-line flag
+  logging.getLogger().setLevel(getattr(logging, FLAGS.logging_level))
+  
+  # Set up a Flow object to be used if we need to authenticate.
+  FLOW = flow_from_clientsecrets('client_secrets.json',
+      scope='https://www.googleapis.com/auth/youtubepartner',
+      message='error message')
+
+  # The Storage object stores the credentials. If the credentials are invalid
+  # or expired and the script isn't working, delete the file specified below
+  # and run the script again.
+  storage = Storage('yt_partner_api.dat')
+  credentials = storage.get()
+
+  if (credentials is None or credentials.invalid or
+      credentials.token_expiry <= datetime.now()):
+    credentials = run(FLOW, storage)
+
+  http = httplib2.Http()
+  http = credentials.authorize(http)
+
+  service = build("youtubePartner", "v1", http=http)
+  contentOwnersService = service.contentOwners()
+
+  # Create and execute get request.
+  request = contentOwnersService.get(contentOwnerId=FLAGS.content_owner_id)
+  content_owner_doc = request.execute(http)
+  print ('Content owner details: id: %s, name: %s, '
+         'notification email: %s') % (
+              content_owner_doc['id'], content_owner_doc['displayName'],
+              content_owner_doc['disputeNotificationEmails'])if __name__ == '__main__':
+  main(sys.argv)
+
+Code Tutor
+expand_more
+YouTube Reporting API - Get Bulk Data Reportsbookmark_border
+On this page
+Overview
+Retrieve YouTube Analytics reports
+Step 1: Retrieve authorization credentials
+Step 2: Identify the report to retrieve
+Step 3: Create a reporting job
+Step 4: Retrieve the job ID
+Step 5: Retrieve the report's download URL
+Step 6: Download the report
+Page Summary
+The YouTube Reporting API supports predefined reports that contain a comprehensive set of YouTube Analytics data for a channel or content owner. These reports allow you to download the bulk data sets that you can query with the YouTube Analytics API or in the Analytics section of the Creator Studio.
+The API also supports a set of automatically generated, system-managed reports that are available to content owners that have access to the corresponding reports in the Reports menu. Those reports contain ad revenue data and YouTube Premium subscription revenue data. See the system-managed reports documentation for more information.
+Overview
+
+Report fields in these reports are characterized as either dimensions or metrics:
+Dimensions are common criteria that are used to aggregate data, such as the date on which an action occurred or the country where the users were located. In a report, each row of data has a unique combination of dimension values.
+Metrics are individual measurements related to user activity, ad performance, or estimated revenue. User activity metrics include things like video view counts and ratings (likes and dislikes).
+As an example, the basic user activity report for channels contains the following dimensions:
+day: The date on which the activity occurred.
+channel: The YouTube channel associated with the activity.
+video: The YouTube video associated with the activity.
+liveOrOnDemand: A value that indicates whether viewers were watching a live video stream.
+subscribedStatus: A value that indicates whether the viewers were subscribed to the channel.
+country: The country where the viewers were located.
+The report also contains a lot of metrics, such as views, likes, and averageViewDuration. After retrieving and importing the report, an application could make many different calculations based on common dimension values.
+For example, to calculate the total number of views in Germany on a specific date, sum the views metric values for all rows where the country column value is DE and the day column value is the date in YYYY-MM-DD format.
+Retrieve YouTube Analytics reports
+
+The following steps explain how to retrieve channel and content owner reports through the API. For instructions on how to retrieve those reports, see system-managed reports.
+Step 1: Retrieve authorization credentials
+
+All YouTube Reporting API requests must be authorized. To retrieve authorization tokens through the OAuth 2.0 protocol, see Authorization guide.
+YouTube Reporting API requests use the following authorization scopes:
+Scopeshttps://www.googleapis.com/auth/yt-analytics.readonlyView YouTube Analytics reports for your YouTube content. This scope provides access to user activity metrics, like view counts and rating counts.https://www.googleapis.com/auth/yt-analytics-monetary.readonlyView YouTube Analytics monetary reports for your YouTube content. This scope provides access to user activity metrics and to estimated revenue and ad performance metrics.
+Step 2: Identify the report to retrieve
+
+Call the API's reportTypes.list method to retrieve a list of reports that can be generated for the channel or content owner. The method returns a list of report IDs and names. Capture the id property value for the reports that you want to have generated. For example, the ID of the basic user activity report for channels is channel_basic_a3.
+You can also find the report names in the documentation that defines supported channel reports and content owner reports.
+Step 3: Create a reporting job
+
+YouTube does not begin to generate your report until you create a reporting job for that report. (As such, reports are only generated for the channels and content owners that actually want to retrieve them.)
+To create a reporting job, call the API's jobs.create method. Set the following values in the request body:
+Set the reportTypeId property's value to the report ID that you retrieved in step 2.
+Set the name property's value to the name that you want to associate with the report.
+The API response to the jobs.create method contains a Job resource, which specifies the ID that uniquely identifies the job. You can start retrieving the report within 48 hours of the time that the job is created, and the first available report will be for the day that you scheduled the job.
+For example, if you schedule a job on September 1, then the report for September 1 will be ready on September 3. The report for September 2 will be posted on September 4.
+Step 4: Retrieve the job ID
+
+Note: If your application stored the job ID returned in step 3, then you can skip this step.
+Call the jobs.list method to retrieve a list of scheduled jobs. The reportTypeId property in each returned Job resource identifies the type of report that that job generates. Your application needs the id property value from the same resource in the following step.
+Step 5: Retrieve the report's download URL
+
+Call the jobs.reports.list method to retrieve a list of reports created for the job. In the request, set the jobId parameter to the job ID of the report that you want to retrieve.
+Tip: Use the createdAfter parameter to indicate that the API should only return reports created after a specified time. This parameter can be used to ensure that the API only returns reports that you have not already processed.
+The API response contains a list of Report resources for that job. Each resource refers to a report that contains data for a unique 24-hour period. Note that YouTube does generate downloadable reports for days on which no data was available. Those reports contain a header row but don't contain additional data.
+The resource's startTime and endTime properties identify the time period that the report's data covers.
+The resource's downloadUrl property identifies the URL from which the report can be fetched.
+The resource's createTime property specifies the date and time when the report was generated. Your application should store this value and use it to determine whether previously downloaded reports have changed.
+Step 6: Download the report
+
+Send an HTTP GET request to the downloadUrl obtained in step 5 to retrieve the report.
+You can reduce the bandwidth needed to download reports by enabling gzip compression on download requests. While your application will need additional CPU time to uncompress API responses, the benefit of consuming fewer network resources usually outweighs that cost.
+To receive a gzip-encoded response, set the Accept-Encoding HTTP request header to gzip as shown in the following example:
+
+Accept-Encoding: gzip
+Process reports
+Best practices
+Applications that use the YouTube Reporting API should always follow these practices:
+To determine the ordering of the report's columns, use the report's header row. For example, don't assume that views will be the first metric returned in a report just because it is the first metric listed in a report description. Instead, use the report's header row to determine which column contains that data.
+To future-proof your report processing, your application should expect the addition of new metrics to any report, and it should be prepared to process and incorporate these new columns as they appear. New metrics appear as new columns in the report's header.
+To avoid repeatedly processing the same report, keep a record of the reports that you have downloaded. The following list suggests a couple of ways to do that.
+When calling the reports.list method, use the createdAfter parameter to only retrieve reports created after a certain date. (Omit the createdAfter parameter the first time you retrieve reports.)
+Each time you retrieve and successfully process reports, store the timestamp corresponding to the date and time when the newest of those reports was created. Then, update the createdAfter parameter value on each successive call to the reports.list method to ensure that you are only retrieving new reports, including new reports with backfilled data, each time you call the API.
+As a safeguard, before retrieving a report, also check to ensure that the report's ID is not already listed in your database.
+Store the ID for each report that you have downloaded and processed. You can also store additional information like the date and time when each report was generated or the report's startTime and endTime, which together identify the period for which the report contains data. Note that each job will likely have many reports since each report contains data for a 24-hour period.
+Use the report ID to identify reports that you still need to download and import. However, if two new reports have the same startTime and endTime property values, only import the report with the newer createTime value.
+Reports contain IDs associated with YouTube resources. To retrieve additional metadata for those resources, use YouTube Data API. As noted in the YouTube API Services Developer Policies (sections III.E.4.b through III.E.4.d), API clients must either delete or refresh stored resource metadata from that API after 30 days.
+Report characteristics
+
+API reports are versioned .csv (comma-separated values) files that have the following characteristics:
+Each report contains data for a unique 24-hour period lasting from 12:00 AM through 11:59 PM Pacific Standard Time (UTC-8). As such, in any given report, the day dimension value is always the same.
+Reports are updated daily.
+YouTube does generate downloadable reports for days on which no data was available. Those reports will contain a header row but won't contain additional data.
+API reports are available for 60 days from the time that they are generated, with the exception of historical data generated for new reporting jobs. Reports are inaccessible after they are more than 60 days old.
+Reports containing historical data are available for 30 days from the time that they are generated. Reports that contain historical data are inaccessible after they are more than 30 days old.
+Report data is not filtered. As such, a channel report contains all data for a channel's videos or playlists with the exception noted in the following paragraph related to deleted resources. Similarly, a content owner report contains all data for the content owner's channels (videos, playlists, ad performance, etc) with the following exception.
+Although report data is not filtered, reports don't contain any references to YouTube resources that were deleted at least 30 days prior to the date that the report was generated.
+Report data is not sorted.
+Reports omit rows that don't have metrics. In other words, rows that don't have any metrics are excluded from the report. For example, if a video has no views in Albania on a particular day, that day's report won't contain rows for Albania.
+Reports don't contain rows that provide summary data for metrics, such as the total number of views for all of a channel's videos. You can calculate those total values as the sum of the values in the report, but that sum might not include metrics for deleted videos. You can also use the YouTube Analytics API to retrieve total counts. The YouTube Analytics API does return total values that include metrics for deleted resources even though those resources are not explicitly referenced in API responses.
+Backfill data
+
+Backfill data refers to a dataset that replaces a previously delivered set. When a backfill data report is available, your application should retrieve the new report and update your stored data to match the revised dataset. For example, your application could delete the previous data for the time period covered in the report and then import the new dataset.
+If YouTube has backfill data, it generates a new report with a new report ID. In that case, the report's startTime and endTime property values will match the start and end times of a report that was previously available and that you might have previously downloaded.
+Backfill reports don't contain any references to YouTube resources that were deleted at least 30 days prior to the date the report was generated.
+Historical data
+
+When you schedule a new reporting job, YouTube generates historical reports from that day forward, and generates reports covering the 30-day period prior to the time that you created the job. Thus, in this documentation, historical data refers to a report that contains data for a time period before the reporting job was scheduled.
+Historical reports are posted as soon as they are available. Typically, all of the historical data is posted for a job within a couple of days. As explained in the Report characteristics section, reports containing historical data are available for 30 days from the time that they are generated. Reports that contain non-historical data are available for 60 days.
+Data anonymization
+
+To ensure the anonymity of YouTube viewers, values for some dimensions are returned only if a metric in the same row meets a certain threshold.
+For example, in the video traffic source report for channels, each row contains a number of dimensions, including trafficSourceType and trafficSourceDetail. Each row also contains various metrics, including views. In rows that describe traffic that originated from a YouTube search, the trafficSourceDetail dimension identifies the search term that led to the traffic.
+In this example, the following rules apply:
+The traffic source report identifies the query term (trafficSourceDetail) only if it led to at least a certain number of views of a particular video on a particular day. In this case, views is the metric, video is the aggregating dimension, and trafficSourceDetail is the anonymized dimension.
+The report includes an additional row that aggregates metrics for all trafficSourceDetail values that don't meet the view count threshold. That row reports the total number of views associated with those query terms but does not identify the terms themselves.
+The following tables illustrate these rules. The first table contains a hypothetical set of raw data that YouTube would use to generate a traffic source report, and the second table contains the report itself. In this example, the view count threshold is 10, meaning the report only identifies a search term if it led to at least 10 views of a particular video on a particular day. (Actual thresholds are subject to change.)
+Raw YouTube search traffic data for a video
+Assume that the following data describes YouTube search traffic to a particular video on a particular day.
+search termviewsestimated minutes watchedgangnam style100200psy1525psy gangnam915oppa gangnam58horse riding dance25
+Sample traffic source report
+The following table shows an excerpt from the traffic source report that YouTube would generate for the raw data in the preceding section. (The actual report would contain more dimensions and metrics.) In this example, the report identifies search terms only if they led to at least 10 views. Actual thresholds are subject to change.
+In the report's third row, the trafficSourceDetail dimension value is NULL. The views and estimatedMinutesWatched metrics contain the combined views and minutes watched for the three search terms that generated fewer than 10 views.
+trafficSourceDetailviewsestimatedMinutesWatchedgangnam style100200psy1525NULL1628
+Dimensions subject to anonymization
+The following table identifies dimension values that are anonymized if associated metric values don't meet a certain threshold. In each case, the metric's value is aggregated over another dimension. For example, if the metric is views and the aggregating dimension is video, then the dimension value is anonymized unless the video was viewed a certain number of times.
+MetricAggregating dimension(s)Anonymized dimensionAnonymized valuesubscribersGainedchannelcountryZZsubscribersGainedchannelprovinceUS-ZZsubscribersLostchannelcountryZZsubscribersLostchannelprovinceUS-ZZcommentsvideocountryZZcommentsvideoprovinceUS-ZZlikesvideocountryZZlikesvideoprovinceUS-ZZdislikesvideocountryZZdislikesvideoprovinceUS-ZZviewsvideoageGroupNULLviewsvideogenderNULLviewsvideo and trafficSourceDetailtrafficSourceDetailNULLNumber of subscribers to channelchannelsubscribedStatusNULL
+Code samples
+
+The following code samples demonstrate how to use the API to create a reporting job and then retrieve a report for that job. Two code samples are provided for each language:
+The first code sample shows how to retrieve a list of available report types and then create a new reporting job.
+The second code sample shows how to retrieve a report for a particular job. You can begin retrieving reports within 48 hours of the time that the job is created.
+Note: The following code samples may not represent all supported programming languages. For the list of supported languages, see client libraries.
+Java
+PHP
+Python
+The following samples use the Java client library:
+Example 1: Create a reporting job
+Example 2: Retrieve a report
+Example 1: Create a reporting job
+The following code sample calls the reportTypes.list method to retrieve a list of available report types. It then calls the jobs.create method to create a new reporting job.
+
+
+/* * Copyright (c) 2015 Google Inc. * * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except * in compliance with the License. You may obtain a copy of the License at * * http://www.apache.org/licenses/LICENSE-2.0 * * Unless required by applicable law or agreed to in writing, software distributed under the License * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express * or implied. See the License for the specific language governing permissions and limitations under * the License. */package com.google.api.services.samples.youtube.cmdline.reporting;import com.google.api.client.auth.oauth2.Credential;import com.google.api.client.googleapis.json.GoogleJsonResponseException;import com.google.api.services.samples.youtube.cmdline.Auth;import com.google.api.services.youtubereporting.YouTubeReporting;import com.google.api.services.youtubereporting.model.Job;import com.google.api.services.youtubereporting.model.ListReportTypesResponse;import com.google.api.services.youtubereporting.model.ReportType;import com.google.common.collect.Lists;import java.io.BufferedReader;import java.io.IOException;import java.io.InputStreamReader;import java.util.List;/** * This sample creates a reporting job by: * * 1. Listing the available report types using the "reportTypes.list" method. * 2. Creating a reporting job using the "jobs.create" method. * * @author Ibrahim Ulukaya */public class CreateReportingJob {    /**     * Define a global instance of a YouTube Reporting object, which will be used to make     * YouTube Reporting API requests.     */    private static YouTubeReporting youtubeReporting;    /**     * Create a reporting job.     *     * @param args command line args (not used).     */    public static void main(String[] args) {        /*         * This OAuth 2.0 access scope allows for read access to the YouTube Analytics monetary reports for         * authenticated user's account. Any request that retrieves earnings or ad performance metrics must         * use this scope.         */        List<String> scopes = Lists.newArrayList("https://www.googleapis.com/auth/yt-analytics-monetary.readonly");        try {            // Authorize the request.            Credential credential = Auth.authorize(scopes, "createreportingjob");            // This object is used to make YouTube Reporting API requests.            youtubeReporting = new YouTubeReporting.Builder(Auth.HTTP_TRANSPORT, Auth.JSON_FACTORY, credential)                    .setApplicationName("youtube-cmdline-createreportingjob-sample").build();            // Prompt the user to specify the name of the job to be created.            String name = getNameFromUser();            if (listReportTypes()) {              createReportingJob(getReportTypeIdFromUser(), name);            }        } catch (GoogleJsonResponseException e) {            System.err.println("GoogleJsonResponseException code: " + e.getDetails().getCode()                    + " : " + e.getDetails().getMessage());            e.printStackTrace();        } catch (IOException e) {            System.err.println("IOException: " + e.getMessage());            e.printStackTrace();        } catch (Throwable t) {            System.err.println("Throwable: " + t.getMessage());            t.printStackTrace();        }    }    /**     * Lists report types. (reportTypes.listReportTypes)     * @return true if at least one report type exists     * @throws IOException     */    private static boolean listReportTypes() throws IOException {        // Call the YouTube Reporting API's reportTypes.list method to retrieve report types.        ListReportTypesResponse reportTypesListResponse = youtubeReporting.reportTypes().list()            .execute();        List<ReportType> reportTypeList = reportTypesListResponse.getReportTypes();        if (reportTypeList == null || reportTypeList.isEmpty()) {          System.out.println("No report types found.");          return false;        } else {            // Print information from the API response.            System.out.println("\n================== Report Types ==================\n");            for (ReportType reportType : reportTypeList) {                System.out.println("  - Id: " + reportType.getId());                System.out.println("  - Name: " + reportType.getName());                System.out.println("\n-------------------------------------------------------------\n");           }        }        return true;    }    /**     * Creates a reporting job. (jobs.create)     *     * @param reportTypeId Id of the job's report type.     * @param name name of the job.     * @throws IOException     */    private static void createReportingJob(String reportTypeId, String name)        throws IOException {        // Create a reporting job with a name and a report type id.        Job job = new Job();        job.setReportTypeId(reportTypeId);        job.setName(name);        // Call the YouTube Reporting API's jobs.create method to create a job.        Job createdJob = youtubeReporting.jobs().create(job).execute();        // Print information from the API response.        System.out.println("\n================== Created reporting job ==================\n");        System.out.println("  - ID: " + createdJob.getId());        System.out.println("  - Name: " + createdJob.getName());        System.out.println("  - Report Type Id: " + createdJob.getReportTypeId());        System.out.println("  - Create Time: " + createdJob.getCreateTime());        System.out.println("\n-------------------------------------------------------------\n");    }    /*     * Prompt the user to enter a name for the job. Then return the name.     */    private static String getNameFromUser() throws IOException {        String name = "";        System.out.print("Please enter the name for the job [javaTestJob]: ");        BufferedReader bReader = new BufferedReader(new InputStreamReader(System.in));        name = bReader.readLine();        if (name.length() < 1) {            // If nothing is entered, defaults to "javaTestJob".          name = "javaTestJob";        }        System.out.println("You chose " + name + " as the name for the job.");        return name;    }    /*     * Prompt the user to enter a report type id for the job. Then return the id.     */    private static String getReportTypeIdFromUser() throws IOException {        String id = "";        System.out.print("Please enter the reportTypeId for the job: ");        BufferedReader bReader = new BufferedReader(new InputStreamReader(System.in));        id = bReader.readLine();        System.out.println("You chose " + id + " as the report type Id for the job.");        return id;    }}CreateReportingJob.java
+
+Code Tutor
+expand_more
+Example 2: Retrieve a report
+The code sample calls the jobs.list method to retrieve a list of reporting jobs. It then calls the reports.list method with the jobId parameter set to a specific job ID to retrieve reports created by that job. Finally, the sample prints out the download URL for each report.
+
+
+/* * Copyright (c) 2015 Google Inc. * * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except * in compliance with the License. You may obtain a copy of the License at * * http://www.apache.org/licenses/LICENSE-2.0 * * Unless required by applicable law or agreed to in writing, software distributed under the License * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express * or implied. See the License for the specific language governing permissions and limitations under * the License. */package com.google.api.services.samples.youtube.cmdline.reporting;import com.google.api.client.auth.oauth2.Credential;import com.google.api.client.googleapis.json.GoogleJsonResponseException;import com.google.api.client.http.GenericUrl;import com.google.api.services.samples.youtube.cmdline.Auth;import com.google.api.services.youtubereporting.YouTubeReporting;import com.google.api.services.youtubereporting.YouTubeReporting.Media.Download;import com.google.api.services.youtubereporting.model.Job;import com.google.api.services.youtubereporting.model.ListJobsResponse;import com.google.api.services.youtubereporting.model.ListReportsResponse;import com.google.api.services.youtubereporting.model.Report;import com.google.common.collect.Lists;import java.io.BufferedReader;import java.io.ByteArrayOutputStream;import java.io.File;import java.io.FileOutputStream;import java.io.IOException;import java.io.InputStreamReader;import java.util.List;import javax.print.attribute.standard.Media;/** * This sample retrieves reports created by a specific job by: * * 1. Listing the jobs using the "jobs.list" method. * 2. Retrieving reports using the "reports.list" method. * * @author Ibrahim Ulukaya */public class RetrieveReports {    /**     * Define a global instance of a YouTube Reporting object, which will be used to make     * YouTube Reporting API requests.     */    private static YouTubeReporting youtubeReporting;    /**     * Retrieve reports.     *     * @param args command line args (not used).     */    public static void main(String[] args) {        /*         * This OAuth 2.0 access scope allows for read access to the YouTube Analytics monetary reports for         * authenticated user's account. Any request that retrieves earnings or ad performance metrics must         * use this scope.         */        List<String> scopes = Lists.newArrayList("https://www.googleapis.com/auth/yt-analytics-monetary.readonly");        try {            // Authorize the request.            Credential credential = Auth.authorize(scopes, "retrievereports");            // This object is used to make YouTube Reporting API requests.            youtubeReporting = new YouTubeReporting.Builder(Auth.HTTP_TRANSPORT, Auth.JSON_FACTORY, credential)                    .setApplicationName("youtube-cmdline-retrievereports-sample").build();            if (listReportingJobs()) {              if(retrieveReports(getJobIdFromUser())) {                downloadReport(getReportUrlFromUser());              }            }        } catch (GoogleJsonResponseException e) {            System.err.println("GoogleJsonResponseException code: " + e.getDetails().getCode()                    + " : " + e.getDetails().getMessage());            e.printStackTrace();        } catch (IOException e) {            System.err.println("IOException: " + e.getMessage());            e.printStackTrace();        } catch (Throwable t) {            System.err.println("Throwable: " + t.getMessage());            t.printStackTrace();        }    }    /**     * Lists reporting jobs. (jobs.listJobs)     * @return true if at least one reporting job exists     * @throws IOException     */    private static boolean listReportingJobs() throws IOException {        // Call the YouTube Reporting API's jobs.list method to retrieve reporting jobs.        ListJobsResponse jobsListResponse = youtubeReporting.jobs().list().execute();        List<Job> jobsList = jobsListResponse.getJobs();        if (jobsList == null || jobsList.isEmpty()) {          System.out.println("No jobs found.");          return false;        } else {            // Print information from the API response.            System.out.println("\n================== Reporting Jobs ==================\n");            for (Job job : jobsList) {                System.out.println("  - Id: " + job.getId());                System.out.println("  - Name: " + job.getName());                System.out.println("  - Report Type Id: " + job.getReportTypeId());                System.out.println("\n-------------------------------------------------------------\n");            }        }        return true;    }    /**     * Lists reports created by a specific job. (reports.listJobsReports)     *     * @param jobId The ID of the job.     * @throws IOException     */    private static boolean retrieveReports(String jobId)        throws IOException {        // Call the YouTube Reporting API's reports.list method        // to retrieve reports created by a job.        ListReportsResponse reportsListResponse = youtubeReporting.jobs().reports().list(jobId).execute();        List<Report> reportslist = reportsListResponse.getReports();        if (reportslist == null || reportslist.isEmpty()) {            System.out.println("No reports found.");            return false;        } else {            // Print information from the API response.            System.out.println("\n============= Reports for the job " + jobId + " =============\n");            for (Report report : reportslist) {                System.out.println("  - Id: " + report.getId());                System.out.println("  - From: " + report.getStartTime());                System.out.println("  - To: " + report.getEndTime());                System.out.println("  - Download Url: " + report.getDownloadUrl());                System.out.println("\n-------------------------------------------------------------\n");            }        }        return true;    }    /**     * Download the report specified by the URL. (media.download)     *     * @param reportUrl The URL of the report to be downloaded.     * @throws IOException     */    private static boolean downloadReport(String reportUrl)        throws IOException {        // Call the YouTube Reporting API's media.download method to download a report.        Download request = youtubeReporting.media().download("");        FileOutputStream fop = new FileOutputStream(new File("report"));        request.getMediaHttpDownloader().download(new GenericUrl(reportUrl), fop);        return true;    }    /*     * Prompt the user to enter a job id for report retrieval. Then return the id.     */    private static String getJobIdFromUser() throws IOException {        String id = "";        System.out.print("Please enter the job id for the report retrieval: ");        BufferedReader bReader = new BufferedReader(new InputStreamReader(System.in));        id = bReader.readLine();        System.out.println("You chose " + id + " as the job Id for the report retrieval.");        return id;    }    /*     * Prompt the user to enter a URL for report download. Then return the URL.     */    private static String getReportUrlFromUser() throws IOException {        String url = "";        System.out.print("Please enter the report URL to download: ");        BufferedReader bReader = new BufferedReader(new InputStreamReader(System.in));        url = bReader.readLine();        System.out.println("You chose " + url + " as the URL to download.");        return url;    }}RetrieveReports.java
+
+The YouTube Content ID API lets developers build applications that interact directly with YouTube's rights management system. The system, which has an online interface at YouTube Studio, enables content owners and administrators to provide YouTube with metadata, ownership information, and policy information for their assets.
+As a YouTube partner, you can use the API to create new assets and manage existing assets. You can also retrieve information about your Content Manager account, including a list of saved policies that you can apply to your claimed content.
+In addition, by combining the YouTube Content ID API with the YouTube Data API and YouTube Player API, you can enable your application to also upload, manage, and play YouTube videos.
+Flexible and functional. The following list shows some ways to use the YouTube Content ID API in your application:
+Manage Content Manager users.
+Upload content references.
+Claim content and manage assets.
+Develop in the language of your choice. The YouTube Content ID API is supported by all popular programming languages, including Java, PHP, Python, .NET, Perl, Ruby, and JavaScript.
+How do I start?
+To create an application, see Make your first API request.
