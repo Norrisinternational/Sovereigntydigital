@@ -67,14 +67,34 @@ export interface YouTubeVideo {
   thumbnailUrl?: string;
 }
 
+export interface CMSAsset {
+  id: string;
+  type: 'COMPOSITION' | 'SOUND_RECORDING' | 'MUSIC_VIDEO' | 'WEB' | 'MOVIE' | 'TV_EPISODE' | 'OTHER';
+  title: string;
+  description: string;
+  customId?: string;
+  iswc?: string;
+  isrc?: string;
+  hfaCode?: string;
+  label?: string;
+  artists?: string[];
+  writers?: string[];
+  album?: string;
+  releaseDate?: string;
+  territory?: string[];
+  metadata?: any;
+}
+
 export interface ContentOwnerInfo {
   id: string;
   displayName: string;
+  disputeNotificationEmails?: string[];
+  primaryNotificationEmails?: string[];
 }
 
 export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
   try {
-    console.log('Attempting to fetch Content Owner information...');
+    console.log('=== Fetching Content Owner Information ===');
     const accessToken = await getYouTubePartnerAccessToken();
     
     const response = await fetch('https://youtubepartner.googleapis.com/youtube/partner/v1/contentOwners?fetchMine=true', {
@@ -100,9 +120,14 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
     }
 
     console.log(`✓ Content Owner found: ${contentOwner.displayName} (${contentOwner.id})`);
+    console.log(`  Dispute emails: ${contentOwner.disputeNotificationEmails?.join(', ') || 'N/A'}`);
+    console.log(`  Primary emails: ${contentOwner.primaryNotificationEmails?.join(', ') || 'N/A'}`);
+    
     return {
       id: contentOwner.id,
       displayName: contentOwner.displayName || 'Unknown',
+      disputeNotificationEmails: contentOwner.disputeNotificationEmails,
+      primaryNotificationEmails: contentOwner.primaryNotificationEmails,
     };
   } catch (error: any) {
     console.error('Error fetching content owner:');
@@ -112,27 +137,106 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
   }
 }
 
-export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeVideo[]> {
+// Extract metadata from YouTube Partner API asset response
+function extractAssetMetadata(asset: any): CMSAsset {
+  const metadata = asset.metadata || [];
+  const musicMetadata = metadata.find((m: any) => m.music) || {};
+  const webMetadata = metadata.find((m: any) => m.web) || {};
+  const movieMetadata = metadata.find((m: any) => m.movie) || {};
+  const tvMetadata = metadata.find((m: any) => m.tvEpisode) || {};
+  
+  // Extract music-specific metadata
+  const music = musicMetadata.music || {};
+  const web = webMetadata.web || {};
+  
+  // Get the primary title from any available metadata
+  const title = music.title || web.title || movieMetadata.movie?.title || 
+                tvMetadata.tvEpisode?.title || asset.label || 'Untitled';
+  
+  // Extract writers/composers from music metadata
+  const writers: string[] = [];
+  if (music.composer) writers.push(music.composer);
+  if (music.writer) writers.push(music.writer);
+  if (music.originalPublishers) {
+    music.originalPublishers.forEach((pub: string) => {
+      if (!writers.includes(pub)) writers.push(pub);
+    });
+  }
+  
+  // Extract artists
+  const artists: string[] = [];
+  if (music.artist) artists.push(music.artist);
+  if (music.performers && Array.isArray(music.performers)) {
+    music.performers.forEach((p: string) => {
+      if (!artists.includes(p)) artists.push(p);
+    });
+  }
+
+  // Map asset type
+  let assetType: CMSAsset['type'] = 'OTHER';
+  switch (asset.type) {
+    case 'COMPOSITION': assetType = 'COMPOSITION'; break;
+    case 'SOUND_RECORDING': assetType = 'SOUND_RECORDING'; break;
+    case 'MUSIC_VIDEO': assetType = 'MUSIC_VIDEO'; break;
+    case 'WEB': assetType = 'WEB'; break;
+    case 'MOVIE': assetType = 'MOVIE'; break;
+    case 'TV_EPISODE': assetType = 'TV_EPISODE'; break;
+    default: assetType = 'OTHER';
+  }
+
+  return {
+    id: asset.id,
+    type: assetType,
+    title,
+    description: music.notes || web.notes || '',
+    customId: asset.customId || music.customId || undefined,
+    iswc: music.iswc || undefined,
+    isrc: music.isrc || undefined,
+    hfaCode: music.hfaCode || undefined,
+    label: music.label || asset.label || undefined,
+    artists: artists.length > 0 ? artists : undefined,
+    writers: writers.length > 0 ? writers : undefined,
+    album: music.album || undefined,
+    releaseDate: music.releaseDate || undefined,
+    territory: asset.territory || undefined,
+    metadata: {
+      ownershipConflicts: asset.ownershipConflicts,
+      status: asset.status,
+      timeCreated: asset.timeCreated,
+    },
+  };
+}
+
+// Asset types to fetch from CMS
+const SUPPORTED_ASSET_TYPES = ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO', 'WEB'];
+
+export async function fetchAllCMSAssets(
+  maxResults: number = 500, 
+  assetTypes: string[] = SUPPORTED_ASSET_TYPES
+): Promise<CMSAsset[]> {
   try {
     const contentOwner = await getContentOwner();
     
     if (!contentOwner) {
-      console.log('No Content Manager access detected, falling back to personal channel videos');
-      return fetchUserVideos(maxResults);
+      console.log('No Content Manager access detected');
+      return [];
     }
 
-    console.log(`Found Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
-    console.log(`Fetching up to ${maxResults} assets from CMS...`);
+    console.log(`=== CMS Asset Sync Started ===`);
+    console.log(`Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
+    console.log(`Fetching up to ${maxResults} assets of types: ${assetTypes.join(', ')}`);
     
     const accessToken = await getYouTubePartnerAccessToken();
-    const allAssets: YouTubeVideo[] = [];
+    const allAssets: CMSAsset[] = [];
     let pageToken: string | undefined = undefined;
     let pageCount = 0;
+    const assetTypeCounts: Record<string, number> = {};
 
     do {
       const url = new URL('https://youtubepartner.googleapis.com/youtube/partner/v1/assets');
       url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-      url.searchParams.append('fetchMatchPolicy', 'MATCH_POLICY_MOST_RECENT');
+      url.searchParams.append('fetchMetadata', 'METADATA_EFFECTIVE');
+      url.searchParams.append('fetchOwnership', 'OWNERSHIP_EFFECTIVE');
       if (pageToken) {
         url.searchParams.append('pageToken', pageToken);
       }
@@ -153,22 +257,26 @@ export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeV
       const data = await response.json();
       const assets = data.items || [];
       pageCount++;
-      console.log(`  Page ${pageCount}: Retrieved ${assets.length} assets`);
+      console.log(`  Page ${pageCount}: Retrieved ${assets.length} raw assets`);
 
       for (const asset of assets) {
         if (allAssets.length >= maxResults) break;
         
-        if (asset.id && asset.type === 'COMPOSITION') {
-          const metadata = asset.metadata?.find((m: any) => m.title);
-          const notes = metadata?.notes || '';
+        // Check if asset type is in our supported list
+        if (asset.id && assetTypes.includes(asset.type)) {
+          const extractedAsset = extractAssetMetadata(asset);
+          allAssets.push(extractedAsset);
           
-          allAssets.push({
-            id: asset.id,
-            title: metadata?.title || asset.label || 'Untitled',
-            description: notes,
-            publishedAt: asset.metadata?.[0]?.released || new Date().toISOString(),
-            thumbnailUrl: undefined,
-          });
+          // Track counts by type
+          assetTypeCounts[asset.type] = (assetTypeCounts[asset.type] || 0) + 1;
+          
+          // Log first few assets for debugging
+          if (allAssets.length <= 5) {
+            console.log(`    Asset: ${extractedAsset.title} (${extractedAsset.type})`);
+            if (extractedAsset.iswc) console.log(`      ISWC: ${extractedAsset.iswc}`);
+            if (extractedAsset.isrc) console.log(`      ISRC: ${extractedAsset.isrc}`);
+            if (extractedAsset.writers?.length) console.log(`      Writers: ${extractedAsset.writers.join(', ')}`);
+          }
         }
       }
 
@@ -180,8 +288,40 @@ export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeV
       }
     } while (pageToken);
 
-    console.log(`✓ Total compositions retrieved: ${allAssets.length}`);
+    console.log(`=== CMS Asset Sync Complete ===`);
+    console.log(`Total assets retrieved: ${allAssets.length}`);
+    Object.entries(assetTypeCounts).forEach(([type, count]) => {
+      console.log(`  ${type}: ${count}`);
+    });
+    
     return allAssets;
+  } catch (error: any) {
+    console.error('Error fetching CMS assets:', error.message);
+    return [];
+  }
+}
+
+// Legacy function for backward compatibility - converts CMSAsset to YouTubeVideo format
+export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeVideo[]> {
+  try {
+    const contentOwner = await getContentOwner();
+    
+    if (!contentOwner) {
+      console.log('No Content Manager access detected, falling back to personal channel videos');
+      return fetchUserVideos(maxResults);
+    }
+
+    // Use the enhanced function but filter to compositions only for backward compatibility
+    const cmsAssets = await fetchAllCMSAssets(maxResults, ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO']);
+    
+    // Convert CMSAsset to YouTubeVideo format for backward compatibility
+    return cmsAssets.map(asset => ({
+      id: asset.id,
+      title: asset.title,
+      description: asset.description,
+      publishedAt: asset.releaseDate || new Date().toISOString(),
+      thumbnailUrl: undefined,
+    }));
   } catch (error) {
     console.error('Error fetching CMS assets, falling back to personal videos:', error);
     return fetchUserVideos(maxResults);

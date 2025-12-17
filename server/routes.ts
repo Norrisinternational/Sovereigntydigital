@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema } from "@shared/schema";
-import { fetchCMSAssets } from "./youtube";
+import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, type CMSAsset } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
@@ -80,6 +80,150 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Error creating composition:', error);
       res.status(400).json({ error: 'Invalid composition data' });
+    }
+  });
+
+  // Test endpoint to verify CMS connection and preview assets
+  app.get("/api/youtube/test", async (req, res) => {
+    try {
+      console.log('=== Testing CMS Connection ===');
+      
+      // Get content owner info
+      const contentOwner = await getContentOwner();
+      
+      if (!contentOwner) {
+        return res.json({
+          connected: false,
+          message: 'No Content Manager access detected. The connected YouTube account may not have CMS access.',
+          contentOwner: null,
+          sampleAssets: [],
+        });
+      }
+      
+      // Fetch a small sample of assets for preview
+      const sampleAssets = await fetchAllCMSAssets(10);
+      
+      // Summarize asset types
+      const assetTypeSummary: Record<string, number> = {};
+      sampleAssets.forEach(asset => {
+        assetTypeSummary[asset.type] = (assetTypeSummary[asset.type] || 0) + 1;
+      });
+      
+      res.json({
+        connected: true,
+        message: `Successfully connected to CMS as ${contentOwner.displayName}`,
+        contentOwner: {
+          id: contentOwner.id,
+          displayName: contentOwner.displayName,
+          disputeEmails: contentOwner.disputeNotificationEmails,
+          primaryEmails: contentOwner.primaryNotificationEmails,
+        },
+        sampleAssets: sampleAssets.map(asset => ({
+          id: asset.id,
+          type: asset.type,
+          title: asset.title,
+          iswc: asset.iswc,
+          isrc: asset.isrc,
+          hfaCode: asset.hfaCode,
+          writers: asset.writers,
+          artists: asset.artists,
+          label: asset.label,
+        })),
+        assetTypeSummary,
+      });
+    } catch (error: any) {
+      console.error('CMS test error:', error.message);
+      res.status(500).json({
+        connected: false,
+        message: `Error testing CMS connection: ${error.message}`,
+        error: error.message,
+      });
+    }
+  });
+
+  // Enhanced sync that uses full CMS metadata
+  app.post("/api/youtube/sync-enhanced", async (req, res) => {
+    try {
+      console.log('=== Starting Enhanced YouTube CMS Sync ===');
+      const maxResults = req.body.maxResults || 500;
+      const assetTypes = req.body.assetTypes || ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO'];
+      
+      const cmsAssets = await fetchAllCMSAssets(maxResults, assetTypes);
+      console.log(`Retrieved ${cmsAssets.length} assets from CMS`);
+      
+      if (cmsAssets.length === 0) {
+        return res.json({
+          message: 'No assets found in CMS. Please ensure your Content Manager account is properly connected.',
+          synced: 0,
+          total: 0,
+          byType: {},
+        });
+      }
+      
+      const synced: any[] = [];
+      const byType: Record<string, number> = {};
+      
+      for (const asset of cmsAssets) {
+        const existing = await storage.getCompositionByYtAssetId(asset.id);
+        if (!existing) {
+          // For real CMS data, start with 0% claims (to be filled in by user/MLC lookup)
+          const mechanicalRights = 0;
+          const performanceRights = 0;
+          const synchronizationRights = 0;
+          
+          const ownershipStatus = 'insufficient'; // Needs claim data
+          
+          // Use writers from CMS metadata if available
+          const writers = asset.writers && asset.writers.length > 0 ? asset.writers : null;
+          
+          const composition = await storage.createComposition({
+            ytAssetId: asset.id,
+            title: asset.title,
+            iswc: asset.iswc || null,
+            hfaCode: asset.hfaCode || null,
+            writers,
+            mechanicalRights,
+            performanceRights,
+            synchronizationRights,
+            ownershipStatus,
+          });
+          
+          console.log(`✓ Created: ${composition.title} (${asset.type})`);
+          if (asset.iswc) console.log(`    ISWC: ${asset.iswc}`);
+          if (asset.isrc) console.log(`    ISRC: ${asset.isrc}`);
+          
+          synced.push({
+            ...composition,
+            assetType: asset.type,
+            isrc: asset.isrc,
+            artists: asset.artists,
+            label: asset.label,
+          });
+          
+          byType[asset.type] = (byType[asset.type] || 0) + 1;
+          
+          // Create alert for new asset needing ownership data
+          await storage.createAlert({
+            compositionId: composition.id,
+            type: 'info',
+            message: `New ${asset.type.toLowerCase().replace('_', ' ')} synced: "${asset.title}" - needs ownership verification`,
+          });
+        }
+      }
+      
+      console.log(`=== Enhanced Sync Complete ===`);
+      console.log(`Synced ${synced.length} new assets`);
+      
+      res.json({
+        message: `Synced ${synced.length} new assets from CMS`,
+        synced: synced.length,
+        total: cmsAssets.length,
+        byType,
+        assets: synced.slice(0, 20), // Return first 20 for preview
+      });
+    } catch (error: any) {
+      console.error('Enhanced sync error:', error.message);
+      res.status(500).json({ error: `Sync failed: ${error.message}` });
     }
   });
 
