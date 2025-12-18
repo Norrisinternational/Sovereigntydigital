@@ -6,6 +6,7 @@ import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, type CMSAsset } fro
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
+import { validateWebhookUrl, sendWebhook, sendSyncCompletedWebhook, sendConflictWebhook, sendInsufficientWebhook } from "./webhook";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/compositions", async (req, res) => {
@@ -292,6 +293,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       console.log(`=== Sync complete: ${synced.length} new compositions ===`);
+      
+      // Send webhook if configured
+      const webhookUrl = await storage.getWebhookUrl();
+      if (webhookUrl && synced.length > 0) {
+        console.log('Sending sync completed webhook...');
+        await sendSyncCompletedWebhook(webhookUrl, synced, videos.length);
+      }
+      
       res.json({ 
         message: `Synced ${synced.length} new videos`,
         synced: synced.length,
@@ -684,6 +693,79 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Error deleting contract:', error);
       res.status(500).json({ error: 'Failed to delete contract' });
+    }
+  });
+
+  // Webhook settings routes
+  app.get("/api/settings/webhook", async (req, res) => {
+    try {
+      const webhookUrl = await storage.getWebhookUrl();
+      res.json({ 
+        webhookUrl: webhookUrl || null,
+        configured: !!webhookUrl,
+      });
+    } catch (error) {
+      console.error('Error fetching webhook settings:', error);
+      res.status(500).json({ error: 'Failed to fetch webhook settings' });
+    }
+  });
+
+  app.post("/api/settings/webhook", async (req, res) => {
+    try {
+      const { webhookUrl } = req.body;
+      
+      if (!webhookUrl) {
+        // Allow clearing the webhook
+        await storage.setSetting('webhook_url', '');
+        return res.json({ success: true, message: 'Webhook URL cleared' });
+      }
+      
+      // Validate the webhook URL
+      const validation = validateWebhookUrl(webhookUrl);
+      if (!validation.valid) {
+        return res.status(400).json({ error: validation.error });
+      }
+      
+      await storage.setWebhookUrl(webhookUrl);
+      res.json({ 
+        success: true, 
+        message: 'Webhook URL saved successfully',
+        webhookUrl,
+      });
+    } catch (error) {
+      console.error('Error saving webhook settings:', error);
+      res.status(500).json({ error: 'Failed to save webhook settings' });
+    }
+  });
+
+  app.post("/api/settings/webhook/test", async (req, res) => {
+    try {
+      const webhookUrl = await storage.getWebhookUrl();
+      
+      if (!webhookUrl) {
+        return res.status(400).json({ error: 'No webhook URL configured. Please save a webhook URL first.' });
+      }
+      
+      // Send a test event
+      const result = await sendWebhook(webhookUrl, 'sync.completed', {
+        test: true,
+        message: 'This is a test webhook from Sovereignty Digital',
+        timestamp: new Date().toISOString(),
+        syncedCount: 0,
+        totalCount: 0,
+        newConflicts: 0,
+        newInsufficient: 0,
+        compositions: [],
+      });
+      
+      if (result.success) {
+        res.json({ success: true, message: 'Test webhook sent successfully!' });
+      } else {
+        res.status(400).json({ error: `Webhook test failed: ${result.error}` });
+      }
+    } catch (error: any) {
+      console.error('Error testing webhook:', error);
+      res.status(500).json({ error: `Failed to test webhook: ${error.message}` });
     }
   });
 

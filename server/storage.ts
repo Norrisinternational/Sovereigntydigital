@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, type Alert, type InsertAlert, type Contract, type InsertContract, users, compositions, claimers, alerts, contracts } from "@shared/schema";
+import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, type Alert, type InsertAlert, type Contract, type InsertContract, type Setting, users, compositions, claimers, alerts, contracts, settings } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { db } from "./db";
 import { eq, or, ilike, and, desc } from "drizzle-orm";
@@ -34,6 +34,11 @@ export interface IStorage {
   getAllContracts(): Promise<Contract[]>;
   createContract(contract: InsertContract): Promise<Contract>;
   deleteContract(id: string): Promise<boolean>;
+  
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<Setting>;
+  getWebhookUrl(): Promise<string | null>;
+  setWebhookUrl(url: string): Promise<Setting>;
 }
 
 export class PostgresStorage implements IStorage {
@@ -205,6 +210,36 @@ export class PostgresStorage implements IStorage {
   async deleteContract(id: string): Promise<boolean> {
     const result = await db.delete(contracts).where(eq(contracts.id, id)).returning();
     return result.length > 0;
+  }
+
+  async getSetting(key: string): Promise<string | null> {
+    const result = await db.select().from(settings).where(eq(settings.key, key));
+    return result[0]?.value ?? null;
+  }
+
+  async setSetting(key: string, value: string): Promise<Setting> {
+    const existing = await db.select().from(settings).where(eq(settings.key, key));
+    
+    if (existing.length > 0) {
+      const result = await db.update(settings)
+        .set({ value, updatedAt: new Date() })
+        .where(eq(settings.key, key))
+        .returning();
+      return result[0];
+    } else {
+      const result = await db.insert(settings)
+        .values({ key, value })
+        .returning();
+      return result[0];
+    }
+  }
+
+  async getWebhookUrl(): Promise<string | null> {
+    return this.getSetting('webhook_url');
+  }
+
+  async setWebhookUrl(url: string): Promise<Setting> {
+    return this.setSetting('webhook_url', url);
   }
 }
 
