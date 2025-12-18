@@ -1,16 +1,38 @@
 import type { Composition, Alert } from "@shared/schema";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
 
-const ALLOWED_WEBHOOK_DOMAINS = [
+const ALLOWED_WEBHOOK_DOMAINS = new Set([
   'hooks.zapier.com',
   'hook.us1.make.com',
   'hook.eu1.make.com',
+  'hook.eu2.make.com',
   'hook.integromat.com',
   'webhook.site',
-  'pipedream.net',
-  'n8n.cloud',
-  'automate.io',
+  'eo1234abcd.execute-api.us-east-1.amazonaws.com',
+]);
+
+const ALLOWED_WEBHOOK_DOMAIN_SUFFIXES = [
+  '.pipedream.net',
+  '.n8n.cloud',
+  '.automate.io',
+  '.hooks.zapier.com',
 ];
+
+function isPrivateIP(hostname: string): boolean {
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+  
+  const ipv4Match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 127) return true;
+    if (a === 0) return true;
+  }
+  
+  return false;
+}
 
 export function validateWebhookUrl(url: string): { valid: boolean; error?: string } {
   if (!url || typeof url !== 'string') {
@@ -26,15 +48,23 @@ export function validateWebhookUrl(url: string): { valid: boolean; error?: strin
     
     const hostname = parsed.hostname.toLowerCase();
     
-    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.startsWith('192.168.') || hostname.startsWith('10.') || hostname.startsWith('172.')) {
+    if (isPrivateIP(hostname)) {
       return { valid: false, error: 'Webhook URL cannot point to local or private networks' };
     }
     
-    const isAllowed = ALLOWED_WEBHOOK_DOMAINS.some(domain => 
-      hostname === domain || hostname.endsWith('.' + domain)
-    );
+    if (hostname.includes('..') || hostname.startsWith('.') || hostname.endsWith('.')) {
+      return { valid: false, error: 'Invalid hostname format' };
+    }
     
-    if (!isAllowed) {
+    const isExactMatch = ALLOWED_WEBHOOK_DOMAINS.has(hostname);
+    
+    const isSuffixMatch = ALLOWED_WEBHOOK_DOMAIN_SUFFIXES.some(suffix => {
+      if (!hostname.endsWith(suffix)) return false;
+      const prefix = hostname.slice(0, -suffix.length);
+      return prefix.length > 0 && !prefix.includes('.') && /^[a-z0-9-]+$/.test(prefix);
+    });
+    
+    if (!isExactMatch && !isSuffixMatch) {
       return { 
         valid: false, 
         error: `Webhook domain not allowed. Supported services: Zapier, Make (Integromat), Pipedream, n8n. Domain "${hostname}" is not in the allowed list.` 

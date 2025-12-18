@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,11 +23,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload } from "lucide-react";
+import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Contract, Composition } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
+import { SiZapier } from "react-icons/si";
 
 export default function Settings() {
   const { toast } = useToast();
@@ -39,9 +40,15 @@ export default function Settings() {
     fileType: "",
     notes: "",
   });
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookTestLoading, setWebhookTestLoading] = useState(false);
 
   const { data: contracts = [], isLoading: contractsLoading } = useQuery<Contract[]>({
     queryKey: ['/api/contracts'],
+  });
+
+  const { data: webhookSettings, isLoading: webhookLoading } = useQuery<{ webhookUrl: string | null; configured: boolean }>({
+    queryKey: ['/api/settings/webhook'],
   });
 
   const { data: compositions = [] } = useQuery<Composition[]>({
@@ -84,6 +91,64 @@ export default function Settings() {
     },
   });
 
+  const saveWebhookMutation = useMutation({
+    mutationFn: async (url: string) => {
+      const res = await apiRequest('POST', '/api/settings/webhook', { webhookUrl: url });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/settings/webhook'] });
+      toast({
+        title: "Webhook Saved",
+        description: data.message || "Webhook URL has been saved successfully.",
+      });
+    },
+    onError: async (error: any) => {
+      let message = "Failed to save webhook URL.";
+      try {
+        const data = await error.json?.();
+        message = data?.error || message;
+      } catch {}
+      toast({
+        title: "Error",
+        description: message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const testWebhook = async () => {
+    setWebhookTestLoading(true);
+    try {
+      const res = await apiRequest('POST', '/api/settings/webhook/test', {});
+      const data = await res.json();
+      toast({
+        title: "Test Successful",
+        description: data.message || "Webhook test sent successfully!",
+      });
+    } catch (error: any) {
+      let message = "Webhook test failed.";
+      try {
+        const data = await error.json?.();
+        message = data?.error || message;
+      } catch {}
+      toast({
+        title: "Test Failed",
+        description: message,
+        variant: "destructive",
+      });
+    } finally {
+      setWebhookTestLoading(false);
+    }
+  };
+
+  // Sync webhook URL state with fetched data
+  useEffect(() => {
+    if (webhookSettings?.webhookUrl) {
+      setWebhookUrl(webhookSettings.webhookUrl);
+    }
+  }, [webhookSettings?.webhookUrl]);
+
   const handleAddContract = () => {
     if (!contractForm.fileName || !contractForm.fileUrl) {
       toast({
@@ -110,6 +175,10 @@ export default function Settings() {
           <TabsTrigger value="contracts" data-testid="tab-contracts">
             <FileText className="w-4 h-4 mr-2" />
             Contracts
+          </TabsTrigger>
+          <TabsTrigger value="integrations" data-testid="tab-integrations">
+            <Webhook className="w-4 h-4 mr-2" />
+            Integrations
           </TabsTrigger>
           <TabsTrigger value="notifications" data-testid="tab-notifications">
             <Bell className="w-4 h-4 mr-2" />
@@ -296,6 +365,154 @@ export default function Settings() {
                   })}
                 </div>
               )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="integrations" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <SiZapier className="w-5 h-5" />
+                Zapier Integration
+              </CardTitle>
+              <CardDescription>
+                Connect to Zapier to automate workflows when compositions are synced or conflicts are detected
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="p-4 bg-muted rounded-lg space-y-3">
+                <h4 className="font-medium">How it works</h4>
+                <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                  <li>Create a new Zap in Zapier and choose "Webhooks by Zapier" as your trigger</li>
+                  <li>Select "Catch Hook" as the trigger event</li>
+                  <li>Copy the webhook URL that Zapier generates</li>
+                  <li>Paste it below and save</li>
+                  <li>Click "Test Webhook" to verify the connection</li>
+                </ol>
+              </div>
+
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="webhook-url">Webhook URL</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="webhook-url"
+                      placeholder="https://hooks.zapier.com/hooks/catch/..."
+                      value={webhookUrl}
+                      onChange={(e) => setWebhookUrl(e.target.value)}
+                      data-testid="input-webhook-url"
+                      className="flex-1"
+                    />
+                    <Button
+                      onClick={() => saveWebhookMutation.mutate(webhookUrl)}
+                      disabled={saveWebhookMutation.isPending}
+                      data-testid="button-save-webhook"
+                    >
+                      {saveWebhookMutation.isPending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        "Save"
+                      )}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Supported services: Zapier, Make (Integromat), Pipedream, n8n
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-muted-foreground">Status:</span>
+                    {webhookLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : webhookSettings?.configured ? (
+                      <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">
+                        <CheckCircle2 className="w-3 h-3 mr-1" />
+                        Connected
+                      </Badge>
+                    ) : (
+                      <Badge variant="secondary">
+                        <XCircle className="w-3 h-3 mr-1" />
+                        Not configured
+                      </Badge>
+                    )}
+                  </div>
+                  
+                  {webhookSettings?.configured && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={testWebhook}
+                      disabled={webhookTestLoading}
+                      data-testid="button-test-webhook"
+                    >
+                      {webhookTestLoading ? (
+                        <>
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          Testing...
+                        </>
+                      ) : (
+                        "Test Webhook"
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t pt-4">
+                <h4 className="font-medium mb-3">Events that trigger webhooks</h4>
+                <div className="space-y-2 text-sm">
+                  <div className="flex items-center justify-between py-2">
+                    <div>
+                      <span className="font-medium">Sync Completed</span>
+                      <p className="text-muted-foreground text-xs">Triggered when YouTube sync finishes with new compositions</p>
+                    </div>
+                    <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">Active</Badge>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <div>
+                      <span className="font-medium">Conflict Detected</span>
+                      <p className="text-muted-foreground text-xs">Triggered when ownership claims exceed 100%</p>
+                    </div>
+                    <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">Active</Badge>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <div>
+                      <span className="font-medium">Insufficient Claims</span>
+                      <p className="text-muted-foreground text-xs">Triggered when ownership claims are below 100%</p>
+                    </div>
+                    <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">Active</Badge>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 bg-muted/50 rounded-lg border">
+                <h4 className="font-medium mb-2">Webhook Payload Example</h4>
+                <p className="text-xs text-muted-foreground mb-2">
+                  Each webhook includes song data with direct links to search databases:
+                </p>
+                <pre className="text-xs bg-background p-3 rounded overflow-x-auto">
+{`{
+  "event": "sync.completed",
+  "timestamp": "2024-12-18T12:00:00Z",
+  "data": {
+    "syncedCount": 5,
+    "compositions": [{
+      "title": "Song Title",
+      "iswc": "T-123.456.789-0",
+      "writers": ["Writer Name"],
+      "searchLinks": {
+        "songview": "https://songview.com/...",
+        "bmi": "https://repertoire.bmi.com/...",
+        "ascap": "https://www.ascap.com/...",
+        "mlc": "https://portal.themlc.com/..."
+      }
+    }]
+  }
+}`}
+                </pre>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

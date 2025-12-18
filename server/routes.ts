@@ -215,6 +215,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log(`=== Enhanced Sync Complete ===`);
       console.log(`Synced ${synced.length} new assets`);
       
+      // Send webhook if configured
+      const webhookUrl = await storage.getWebhookUrl();
+      if (webhookUrl && synced.length > 0) {
+        console.log('Sending enhanced sync webhook...');
+        try {
+          await sendSyncCompletedWebhook(webhookUrl, synced, cmsAssets.length);
+        } catch (webhookError: any) {
+          console.error('Webhook error (non-blocking):', webhookError.message);
+        }
+      }
+      
       res.json({
         message: `Synced ${synced.length} new assets from CMS`,
         synced: synced.length,
