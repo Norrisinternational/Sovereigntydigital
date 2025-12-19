@@ -12,7 +12,7 @@ async function fetchConnectionSettings() {
     throw new Error('X_REPLIT_TOKEN not found for repl/depl');
   }
 
-  const settings = await fetch(
+  const response = await fetch(
     'https://' + hostname + '/api/v2/connection?include_secrets=true&connector_names=youtube',
     {
       headers: {
@@ -20,7 +20,16 @@ async function fetchConnectionSettings() {
         'X_REPLIT_TOKEN': xReplitToken
       }
     }
-  ).then(res => res.json()).then(data => data.items?.[0]);
+  );
+  
+  const data = await response.json();
+  console.log('Connection data received:', JSON.stringify({
+    itemsCount: data.items?.length,
+    firstItemKeys: data.items?.[0] ? Object.keys(data.items[0]) : [],
+    settingsKeys: data.items?.[0]?.settings ? Object.keys(data.items[0].settings) : [],
+  }, null, 2));
+  
+  const settings = data.items?.[0];
 
   if (!settings) {
     throw new Error('YouTube not connected');
@@ -95,9 +104,10 @@ export interface ContentOwnerInfo {
 export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
   try {
     console.log('=== Fetching Content Owner Information ===');
-    const accessToken = await getYouTubePartnerAccessToken();
+    const accessToken = await getAccessToken();
     
-    const response = await fetch('https://youtubepartner.googleapis.com/youtube/partner/v1/contentOwners?fetchMine=true', {
+    // Use the YouTube Partner API v1 endpoint
+    const response = await fetch('https://www.googleapis.com/youtube/partner/v1/contentOwners?fetchMine=true', {
       headers: {
         'Authorization': `Bearer ${accessToken}`,
         'Accept': 'application/json',
@@ -233,7 +243,7 @@ export async function fetchAllCMSAssets(
     const assetTypeCounts: Record<string, number> = {};
 
     do {
-      const url = new URL('https://youtubepartner.googleapis.com/youtube/partner/v1/assets');
+      const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
       url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
       url.searchParams.append('fetchMetadata', 'METADATA_EFFECTIVE');
       url.searchParams.append('fetchOwnership', 'OWNERSHIP_EFFECTIVE');
