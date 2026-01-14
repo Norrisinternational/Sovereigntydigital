@@ -23,12 +23,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Contract, Composition } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
-import { SiZapier } from "react-icons/si";
+import { SiZapier, SiGoogle, SiYoutube } from "react-icons/si";
 
 export default function Settings() {
   const { toast } = useToast();
@@ -42,6 +42,7 @@ export default function Settings() {
   });
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookTestLoading, setWebhookTestLoading] = useState(false);
+  const [googleTestLoading, setGoogleTestLoading] = useState(false);
 
   const { data: contracts = [], isLoading: contractsLoading } = useQuery<Contract[]>({
     queryKey: ['/api/contracts'],
@@ -49,6 +50,15 @@ export default function Settings() {
 
   const { data: webhookSettings, isLoading: webhookLoading } = useQuery<{ webhookUrl: string | null; configured: boolean }>({
     queryKey: ['/api/settings/webhook'],
+  });
+
+  const { data: googleCredentials, isLoading: googleCredentialsLoading } = useQuery<{ 
+    configured: boolean; 
+    hasClientId: boolean; 
+    hasClientSecret: boolean;
+    authorized: boolean;
+  }>({
+    queryKey: ['/api/settings/google-credentials'],
   });
 
   const { data: compositions = [] } = useQuery<Composition[]>({
@@ -116,6 +126,67 @@ export default function Settings() {
       });
     },
   });
+
+  const authorizeGoogle = async () => {
+    try {
+      const res = await apiRequest('GET', '/api/youtube/auth-url');
+      const data = await res.json();
+      if (data.authUrl) {
+        window.location.href = data.authUrl;
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to start authorization. Please check your credentials.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const testGoogleConnection = async () => {
+    setGoogleTestLoading(true);
+    try {
+      const res = await apiRequest('GET', '/api/youtube/test');
+      const data = await res.json();
+      if (data.connected) {
+        toast({
+          title: "Connection Successful",
+          description: `Connected to Content Manager: ${data.contentOwner?.displayName || 'Unknown'}`,
+        });
+      } else {
+        toast({
+          title: "Connection Issue",
+          description: data.message || "Could not connect to Content Manager.",
+          variant: "destructive",
+        });
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to test connection.",
+        variant: "destructive",
+      });
+    } finally {
+      setGoogleTestLoading(false);
+    }
+  };
+
+  const clearGoogleCredentials = async () => {
+    try {
+      await apiRequest('DELETE', '/api/settings/google-credentials');
+      queryClient.invalidateQueries({ queryKey: ['/api/settings/google-credentials'] });
+      toast({
+        title: "Credentials Cleared",
+        description: "Google Cloud credentials have been removed.",
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to clear credentials.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const testWebhook = async () => {
     setWebhookTestLoading(true);
@@ -370,6 +441,117 @@ export default function Settings() {
         </TabsContent>
 
         <TabsContent value="integrations" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <SiYoutube className="w-5 h-5 text-red-600" />
+                YouTube Content ID API
+              </CardTitle>
+              <CardDescription>
+                Connect your own Google Cloud project with Content ID API enabled
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="p-4 bg-muted rounded-lg space-y-3">
+                <h4 className="font-medium">Setup Instructions</h4>
+                <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                  <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer" className="text-primary underline">Google Cloud Console</a></li>
+                  <li>Create a new project or select an existing one</li>
+                  <li>Enable the "YouTube Content ID API"</li>
+                  <li>Configure OAuth consent screen with <code className="bg-background px-1 py-0.5 rounded text-xs">youtubepartner</code> scope</li>
+                  <li>Create OAuth 2.0 credentials (Web application type)</li>
+                  <li>Add redirect URI: <code className="bg-background px-1 py-0.5 rounded text-xs">{window.location.origin}/api/youtube/oauth-callback</code></li>
+                  <li>Add your credentials to Replit Secrets (see below)</li>
+                </ol>
+              </div>
+
+              <div className="flex items-center gap-4 mb-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Status:</span>
+                  {googleCredentialsLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : googleCredentials?.authorized ? (
+                    <Badge className="bg-green-500/20 text-green-700 dark:text-green-400" data-testid="badge-google-authorized">
+                      <CheckCircle2 className="w-3 h-3 mr-1" />
+                      Authorized
+                    </Badge>
+                  ) : googleCredentials?.configured ? (
+                    <Badge className="bg-yellow-500/20 text-yellow-700 dark:text-yellow-400" data-testid="badge-google-configured">
+                      <Key className="w-3 h-3 mr-1" />
+                      Secrets Configured - Authorization Required
+                    </Badge>
+                  ) : (
+                    <Badge variant="secondary" data-testid="badge-google-not-configured">
+                      <XCircle className="w-3 h-3 mr-1" />
+                      Not configured
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              {!googleCredentials?.configured ? (
+                <div className="space-y-4">
+                  <div className="p-4 border rounded-lg bg-background">
+                    <h4 className="font-medium mb-3">Add these secrets to your Replit project:</h4>
+                    <div className="space-y-3 text-sm">
+                      <div className="flex items-center gap-2 p-2 bg-muted rounded">
+                        <code className="font-mono text-xs">GOOGLE_CLIENT_ID</code>
+                        <span className="text-muted-foreground">= Your OAuth Client ID</span>
+                      </div>
+                      <div className="flex items-center gap-2 p-2 bg-muted rounded">
+                        <code className="font-mono text-xs">GOOGLE_CLIENT_SECRET</code>
+                        <span className="text-muted-foreground">= Your OAuth Client Secret</span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-3">
+                      Go to the "Secrets" tab in your Replit workspace to add these securely.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {!googleCredentials?.authorized && (
+                      <Button
+                        onClick={authorizeGoogle}
+                        data-testid="button-authorize-google"
+                      >
+                        <SiGoogle className="w-4 h-4 mr-2" />
+                        Authorize with Google
+                      </Button>
+                    )}
+                    {googleCredentials?.authorized && (
+                      <Button
+                        variant="outline"
+                        onClick={testGoogleConnection}
+                        disabled={googleTestLoading}
+                        data-testid="button-test-google"
+                      >
+                        {googleTestLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4 mr-2" />
+                        )}
+                        Test Connection
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      onClick={clearGoogleCredentials}
+                      data-testid="button-clear-google-authorization"
+                    >
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      Clear Authorization
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    To change credentials, update the secrets in your Replit Secrets tab.
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">

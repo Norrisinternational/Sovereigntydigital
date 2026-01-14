@@ -1,4 +1,77 @@
 import { google } from 'googleapis';
+import { storage } from './storage';
+
+// Check if custom Google credentials are configured and have valid tokens
+async function getCustomCredentialsToken(): Promise<string | null> {
+  try {
+    // Use environment secrets for credentials (secure storage)
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    // OAuth tokens stored in settings (refreshed automatically)
+    let accessToken = await storage.getSetting('google_access_token');
+    const refreshToken = await storage.getSetting('google_refresh_token');
+    const expiresAtStr = await storage.getSetting('google_token_expires_at');
+    
+    if (!clientId || !clientSecret) {
+      return null; // Custom credentials not configured
+    }
+    
+    if (!accessToken && !refreshToken) {
+      return null; // Not authorized yet
+    }
+    
+    // Check if token is expired and needs refresh
+    const expiresAt = expiresAtStr ? parseInt(expiresAtStr, 10) : 0;
+    const isExpired = expiresAt > 0 && Date.now() > expiresAt - 60000; // 1 minute buffer
+    
+    if ((isExpired || !accessToken) && refreshToken) {
+      console.log('Custom token expired or missing, refreshing...');
+      // Refresh the token
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      
+      if (!tokenResponse.ok) {
+        console.error('Token refresh failed with status:', tokenResponse.status);
+        return null;
+      }
+      
+      const tokenData = await tokenResponse.json();
+      
+      if (tokenData.access_token) {
+        accessToken = tokenData.access_token as string;
+        await storage.setSetting('google_access_token', accessToken!);
+        if (tokenData.expires_in) {
+          const newExpiresAt = Date.now() + (tokenData.expires_in * 1000);
+          await storage.setSetting('google_token_expires_at', String(newExpiresAt));
+        }
+        console.log('Custom token refreshed successfully');
+      } else {
+        console.error('Failed to refresh custom token:', tokenData);
+        return null;
+      }
+    }
+    
+    if (accessToken) {
+      console.log('Using custom Google Cloud credentials');
+      return accessToken;
+    }
+    
+    return null;
+  } catch (error) {
+    console.error('Error getting custom credentials token:', error);
+    return null;
+  }
+}
 
 async function fetchConnectionSettings() {
   const hostname = process.env.REPLIT_CONNECTORS_HOSTNAME
@@ -23,11 +96,6 @@ async function fetchConnectionSettings() {
   );
   
   const data = await response.json();
-  console.log('Connection data received:', JSON.stringify({
-    itemsCount: data.items?.length,
-    firstItemKeys: data.items?.[0] ? Object.keys(data.items[0]) : [],
-    settingsKeys: data.items?.[0]?.settings ? Object.keys(data.items[0].settings) : [],
-  }, null, 2));
   
   const settings = data.items?.[0];
 
@@ -39,6 +107,14 @@ async function fetchConnectionSettings() {
 }
 
 async function getAccessToken() {
+  // First, try custom credentials
+  const customToken = await getCustomCredentialsToken();
+  if (customToken) {
+    return customToken;
+  }
+  
+  // Fall back to Replit connector
+  console.log('Using Replit YouTube connector');
   const connectionSettings = await fetchConnectionSettings();
   
   const accessToken = connectionSettings?.settings?.access_token || connectionSettings.settings?.oauth?.credentials?.access_token;

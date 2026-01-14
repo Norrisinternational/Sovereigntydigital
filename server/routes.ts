@@ -780,6 +780,153 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Google Cloud credentials routes - Uses environment secrets for security
+  app.get("/api/settings/google-credentials", async (req, res) => {
+    try {
+      // Check for credentials in environment secrets (secure storage)
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      // OAuth tokens stored in settings (refreshed automatically)
+      const accessToken = await storage.getSetting('google_access_token');
+      const refreshToken = await storage.getSetting('google_refresh_token');
+      
+      res.json({
+        configured: !!(clientId && clientSecret),
+        hasClientId: !!clientId,
+        hasClientSecret: !!clientSecret,
+        authorized: !!(accessToken || refreshToken),
+      });
+    } catch (error) {
+      console.error('Error fetching Google credentials:', error);
+      res.status(500).json({ error: 'Failed to fetch Google credentials' });
+    }
+  });
+
+  app.delete("/api/settings/google-credentials", async (req, res) => {
+    try {
+      // Only clear OAuth tokens, not the secrets themselves
+      await storage.setSetting('google_access_token', '');
+      await storage.setSetting('google_refresh_token', '');
+      await storage.setSetting('google_token_expires_at', '');
+      
+      res.json({ success: true, message: 'OAuth authorization cleared. Credentials remain in secrets.' });
+    } catch (error) {
+      console.error('Error clearing Google credentials:', error);
+      res.status(500).json({ error: 'Failed to clear Google credentials' });
+    }
+  });
+
+  app.get("/api/youtube/auth-url", async (req, res) => {
+    try {
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      
+      if (!clientId || !clientSecret) {
+        return res.status(400).json({ 
+          error: 'Google Cloud credentials not configured. Please add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to your secrets.' 
+        });
+      }
+      
+      // Generate a random state parameter for CSRF protection
+      const state = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      await storage.setSetting('google_oauth_state', state);
+      
+      const redirectUri = `${req.protocol}://${req.get('host')}/api/youtube/oauth-callback`;
+      const scope = 'https://www.googleapis.com/auth/youtubepartner';
+      
+      const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
+        `client_id=${encodeURIComponent(clientId)}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+        `&response_type=code` +
+        `&scope=${encodeURIComponent(scope)}` +
+        `&access_type=offline` +
+        `&prompt=consent` +
+        `&state=${encodeURIComponent(state)}`;
+      
+      res.json({ authUrl });
+    } catch (error) {
+      console.error('Error generating auth URL:', error);
+      res.status(500).json({ error: 'Failed to generate authorization URL' });
+    }
+  });
+
+  app.get("/api/youtube/oauth-callback", async (req, res) => {
+    try {
+      const { code, error, state } = req.query;
+      
+      if (error) {
+        return res.redirect('/settings?error=' + encodeURIComponent(String(error)));
+      }
+      
+      if (!code) {
+        return res.redirect('/settings?error=no_code');
+      }
+      
+      // Validate state parameter for CSRF protection
+      const savedState = await storage.getSetting('google_oauth_state');
+      if (!state || state !== savedState) {
+        console.error('OAuth state mismatch - potential CSRF attack');
+        return res.redirect('/settings?error=invalid_state');
+      }
+      // Clear the state after validation
+      await storage.setSetting('google_oauth_state', '');
+      
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      
+      if (!clientId || !clientSecret) {
+        return res.redirect('/settings?error=no_credentials');
+      }
+      
+      const redirectUri = `${req.protocol}://${req.get('host')}/api/youtube/oauth-callback`;
+      
+      // Exchange code for tokens
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          code: String(code),
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+      
+      if (!tokenResponse.ok) {
+        const errorText = await tokenResponse.text();
+        console.error('Token exchange failed:', tokenResponse.status, errorText);
+        return res.redirect('/settings?error=token_exchange_failed');
+      }
+      
+      const tokenData = await tokenResponse.json();
+      
+      if (tokenData.error) {
+        console.error('OAuth token error:', tokenData);
+        return res.redirect('/settings?error=' + encodeURIComponent(tokenData.error_description || tokenData.error));
+      }
+      
+      // Save OAuth tokens (these are short-lived and need to be refreshable)
+      if (tokenData.access_token) {
+        await storage.setSetting('google_access_token', tokenData.access_token);
+      }
+      if (tokenData.refresh_token) {
+        await storage.setSetting('google_refresh_token', tokenData.refresh_token);
+      }
+      if (tokenData.expires_in) {
+        const expiresAt = Date.now() + (tokenData.expires_in * 1000);
+        await storage.setSetting('google_token_expires_at', String(expiresAt));
+      }
+      
+      res.redirect('/settings?success=authorized');
+    } catch (error) {
+      console.error('OAuth callback error:', error);
+      res.redirect('/settings?error=callback_failed');
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
