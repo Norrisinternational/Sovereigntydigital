@@ -81,11 +81,13 @@ Preferred communication style: Simple, everyday language.
 ### External Dependencies
 
 **YouTube Integration**:
-- Google YouTube Data API v3 (via googleapis npm package)
-- OAuth 2.0 authentication flow for read-only access
-- Replit Connectors system for credential management
-- Automatic token refresh handling
+- Google YouTube Data API v3 and Content ID API (via googleapis npm package)
+- OAuth 2.0 authentication flow with CSRF protection (state parameter)
+- Custom Google Cloud credentials via Replit Secrets (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+- Falls back to Replit Connectors if custom credentials not configured
+- Automatic token refresh handling with error propagation
 - Video metadata extraction and writer parsing
+- OAuth tokens stored in settings table, credentials in environment secrets
 
 **Database**: 
 - PostgreSQL (via Neon serverless)
