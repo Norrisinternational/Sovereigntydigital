@@ -852,9 +852,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Debug endpoint to check current server state
+  app.get("/api/debug/server-info", async (req, res) => {
+    const accessToken = await storage.getSetting('google_access_token');
+    const refreshToken = await storage.getSetting('google_refresh_token');
+    res.json({
+      timestamp: new Date().toISOString(),
+      host: req.get('host'),
+      hasAccessToken: !!(accessToken && accessToken.length > 0),
+      hasRefreshToken: !!(refreshToken && refreshToken.length > 0),
+      processStartTime: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+    });
+  });
+
   app.get("/api/youtube/oauth-callback", async (req, res) => {
     try {
-      console.log('=== OAuth Callback Received ===');
+      // Log immediately at the very start
+      console.log('=== OAuth Callback Received at', new Date().toISOString(), '===');
+      console.log('Full URL:', req.originalUrl);
+      console.log('Host:', req.get('host'));
+      
       const { code, error, state } = req.query;
       console.log('OAuth params:', { hasCode: !!code, error, hasState: !!state });
       
