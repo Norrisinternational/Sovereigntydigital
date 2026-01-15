@@ -831,7 +831,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const state = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
       await storage.setSetting('google_oauth_state', state);
       
-      const redirectUri = `${req.protocol}://${req.get('host')}/api/youtube/oauth-callback`;
+      // Force HTTPS for production (Replit apps are behind a proxy)
+      const protocol = req.get('x-forwarded-proto') || req.protocol;
+      const redirectUri = `https://${req.get('host')}/api/youtube/oauth-callback`;
       const scope = 'https://www.googleapis.com/auth/youtubepartner';
       
       const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
@@ -878,7 +880,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.redirect('/settings?error=no_credentials');
       }
       
-      const redirectUri = `${req.protocol}://${req.get('host')}/api/youtube/oauth-callback`;
+      // Force HTTPS for production (Replit apps are behind a proxy)
+      const redirectUri = `https://${req.get('host')}/api/youtube/oauth-callback`;
       
       // Exchange code for tokens
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
