@@ -854,7 +854,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/youtube/oauth-callback", async (req, res) => {
     try {
+      console.log('=== OAuth Callback Received ===');
       const { code, error, state } = req.query;
+      console.log('OAuth params:', { hasCode: !!code, error, hasState: !!state });
       
       if (error) {
         return res.redirect('/settings?error=' + encodeURIComponent(String(error)));
@@ -905,6 +907,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const tokenData = await tokenResponse.json();
+      console.log('Token response received:', { 
+        hasAccessToken: !!tokenData.access_token, 
+        hasRefreshToken: !!tokenData.refresh_token,
+        expiresIn: tokenData.expires_in,
+        error: tokenData.error
+      });
       
       if (tokenData.error) {
         console.error('OAuth token error:', tokenData);
@@ -914,15 +922,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Save OAuth tokens (these are short-lived and need to be refreshable)
       if (tokenData.access_token) {
         await storage.setSetting('google_access_token', tokenData.access_token);
+        console.log('Access token saved successfully');
       }
       if (tokenData.refresh_token) {
         await storage.setSetting('google_refresh_token', tokenData.refresh_token);
+        console.log('Refresh token saved successfully');
       }
       if (tokenData.expires_in) {
         const expiresAt = Date.now() + (tokenData.expires_in * 1000);
         await storage.setSetting('google_token_expires_at', String(expiresAt));
+        console.log('Token expiry saved:', new Date(expiresAt).toISOString());
       }
       
+      console.log('=== OAuth Authorization Complete ===');
       res.redirect('/settings?success=authorized');
     } catch (error) {
       console.error('OAuth callback error:', error);
