@@ -832,8 +832,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await storage.setSetting('google_oauth_state', state);
       
       // Force HTTPS for production (Replit apps are behind a proxy)
-      const protocol = req.get('x-forwarded-proto') || req.protocol;
-      const redirectUri = `https://${req.get('host')}/api/youtube/oauth-callback`;
+      // Use x-forwarded-host to get the original domain when behind proxy
+      const host = req.get('x-forwarded-host') || req.get('host');
+      const redirectUri = `https://${host}/api/youtube/oauth-callback`;
+      console.log('OAuth redirect URI:', redirectUri);
       const scope = 'https://www.googleapis.com/auth/youtubepartner';
       
       const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
@@ -868,9 +870,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/youtube/oauth-callback", async (req, res) => {
     try {
       // Log immediately at the very start
+      const host = req.get('x-forwarded-host') || req.get('host');
       console.log('=== OAuth Callback Received at', new Date().toISOString(), '===');
       console.log('Full URL:', req.originalUrl);
-      console.log('Host:', req.get('host'));
+      console.log('Host:', host);
       
       const { code, error, state } = req.query;
       console.log('OAuth params:', { hasCode: !!code, error, hasState: !!state });
@@ -900,7 +903,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Force HTTPS for production (Replit apps are behind a proxy)
-      const redirectUri = `https://${req.get('host')}/api/youtube/oauth-callback`;
+      const redirectUri = `https://${host}/api/youtube/oauth-callback`;
+      console.log('Token exchange redirect URI:', redirectUri);
       
       // Exchange code for tokens
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
