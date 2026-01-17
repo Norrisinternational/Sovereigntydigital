@@ -21,20 +21,22 @@ export default function Dashboard() {
 
   const syncMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest('POST', '/api/youtube/sync');
+      // Use enhanced sync that properly handles CMS assets
+      const res = await apiRequest('POST', '/api/youtube/sync-enhanced');
       return res.json();
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      const count = data.synced || data.created || 0;
       toast({
         title: "Sync Complete",
-        description: `Synced ${data.synced} new videos from YouTube`,
+        description: `Synced ${count} compositions from YouTube CMS`,
       });
     },
-    onError: () => {
+    onError: (error: any) => {
       toast({
         title: "Sync Failed",
-        description: "Could not sync YouTube data. Please try again.",
+        description: error?.message || "Could not sync YouTube data. Please try again.",
         variant: "destructive",
       });
     },
