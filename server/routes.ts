@@ -831,11 +831,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const state = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
       await storage.setSetting('google_oauth_state', state);
       
-      // Force HTTPS for production (Replit apps are behind a proxy)
-      // Use x-forwarded-host to get the original domain when behind proxy
-      const host = req.get('x-forwarded-host') || req.get('host');
+      // Get the correct public URL for OAuth redirect
+      // Priority: x-forwarded-host > REPLIT_DEV_DOMAIN > host header
+      let host = req.get('x-forwarded-host') || process.env.REPLIT_DEV_DOMAIN || req.get('host');
+      // Remove port if present in non-production environments
+      if (host?.includes('localhost')) {
+        host = process.env.REPLIT_DEV_DOMAIN || host;
+      }
       const redirectUri = `https://${host}/api/youtube/oauth-callback`;
       console.log('OAuth redirect URI:', redirectUri);
+      
+      // Save redirect URI to use in callback
+      await storage.setSetting('google_redirect_uri', redirectUri);
       const scope = 'https://www.googleapis.com/auth/youtubepartner';
       
       const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
@@ -902,8 +909,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.redirect('/settings?error=no_credentials');
       }
       
-      // Force HTTPS for production (Replit apps are behind a proxy)
-      const redirectUri = `https://${host}/api/youtube/oauth-callback`;
+      // Use the saved redirect URI from auth URL generation
+      // This ensures the redirect URI matches exactly what was used in the auth request
+      const savedRedirectUri = await storage.getSetting('google_redirect_uri');
+      const redirectUri = savedRedirectUri || `https://${host}/api/youtube/oauth-callback`;
       console.log('Token exchange redirect URI:', redirectUri);
       
       // Exchange code for tokens
