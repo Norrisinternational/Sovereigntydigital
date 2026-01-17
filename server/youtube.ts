@@ -293,8 +293,8 @@ function extractAssetMetadata(asset: any): CMSAsset {
   };
 }
 
-// Asset types to fetch from CMS
-const SUPPORTED_ASSET_TYPES = ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO', 'WEB'];
+// Asset types to fetch from CMS - include all known types
+const SUPPORTED_ASSET_TYPES = ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO', 'WEB', 'MOVIE', 'TV_EPISODE', 'OTHER'];
 
 export async function fetchAllCMSAssets(
   maxResults: number = 500, 
@@ -344,6 +344,13 @@ export async function fetchAllCMSAssets(
       const assets = data.items || [];
       pageCount++;
       console.log(`  Page ${pageCount}: Retrieved ${assets.length} raw assets`);
+      
+      // Log raw asset types for debugging
+      const rawTypes: Record<string, number> = {};
+      assets.forEach((a: any) => {
+        rawTypes[a.type || 'UNKNOWN'] = (rawTypes[a.type || 'UNKNOWN'] || 0) + 1;
+      });
+      console.log(`  Raw asset types on this page:`, JSON.stringify(rawTypes));
 
       for (const asset of assets) {
         if (allAssets.length >= maxResults) break;

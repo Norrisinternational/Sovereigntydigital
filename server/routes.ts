@@ -147,7 +147,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       console.log('=== Starting Enhanced YouTube CMS Sync ===');
       const maxResults = req.body.maxResults || 500;
-      const assetTypes = req.body.assetTypes || ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO'];
+      // Include all known asset types by default
+      const assetTypes = req.body.assetTypes || ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO', 'WEB', 'MOVIE', 'TV_EPISODE', 'OTHER'];
       
       const cmsAssets = await fetchAllCMSAssets(maxResults, assetTypes);
       console.log(`Retrieved ${cmsAssets.length} assets from CMS`);
