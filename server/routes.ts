@@ -876,11 +876,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/youtube/oauth-callback", async (req, res) => {
     try {
-      // Log immediately at the very start
+      // Log immediately at the very start with full diagnostics
       const host = req.get('x-forwarded-host') || req.get('host');
       console.log('=== OAuth Callback Received at', new Date().toISOString(), '===');
       console.log('Full URL:', req.originalUrl);
+      console.log('Raw query string:', req.url);
       console.log('Host:', host);
+      console.log('Referer:', req.get('referer'));
+      console.log('User-Agent:', req.get('user-agent'));
+      console.log('All query params:', JSON.stringify(req.query));
       
       const { code, error, state } = req.query;
       console.log('OAuth params:', { hasCode: !!code, error, hasState: !!state });
