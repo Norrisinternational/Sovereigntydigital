@@ -862,6 +862,164 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Debug sync endpoint - runs sync and returns detailed diagnostics
+  app.get("/api/youtube/sync-debug", async (req, res) => {
+    const diagnostics: any = {
+      step: 'init',
+      contentOwner: null,
+      accessToken: null,
+      assetSearchResponse: null,
+      assetIds: [],
+      assetDetails: null,
+      savedAssets: [],
+      errors: [],
+    };
+    
+    try {
+      // Step 1: Check content owner
+      diagnostics.step = 'contentOwner';
+      const contentOwner = await getContentOwner();
+      if (!contentOwner) {
+        diagnostics.errors.push('No content owner access');
+        return res.json(diagnostics);
+      }
+      diagnostics.contentOwner = contentOwner.displayName;
+      
+      // Step 2: Get access token
+      diagnostics.step = 'accessToken';
+      const accessToken = await storage.getSetting('google_access_token');
+      if (!accessToken) {
+        diagnostics.errors.push('No access token found');
+        return res.json(diagnostics);
+      }
+      diagnostics.accessToken = 'present';
+      
+      // Step 3: Run asset search
+      diagnostics.step = 'assetSearch';
+      const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+      searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      searchUrl.searchParams.append('pageSize', '25');
+      
+      const searchResponse = await fetch(searchUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+      
+      if (!searchResponse.ok) {
+        const errorText = await searchResponse.text();
+        diagnostics.errors.push(`AssetSearch API error: ${searchResponse.status} - ${errorText}`);
+        return res.json(diagnostics);
+      }
+      
+      const searchData = await searchResponse.json();
+      diagnostics.assetSearchResponse = {
+        totalItems: (searchData.items || []).length,
+        hasNextPage: !!searchData.nextPageToken,
+        types: (searchData.items || []).reduce((acc: any, item: any) => {
+          acc[item.type] = (acc[item.type] || 0) + 1;
+          return acc;
+        }, {}),
+      };
+      
+      // Step 4: Get asset IDs (filter for sound_recording, composition, etc.)
+      diagnostics.step = 'filterAssets';
+      const allowedTypes = ['composition', 'sound_recording', 'music_video', 'web'];
+      const assetIds = (searchData.items || [])
+        .filter((item: any) => allowedTypes.includes((item.type || '').toLowerCase()))
+        .slice(0, 10)
+        .map((item: any) => item.id);
+      diagnostics.assetIds = assetIds;
+      
+      if (assetIds.length === 0) {
+        diagnostics.errors.push('No matching asset IDs found after filtering');
+        return res.json(diagnostics);
+      }
+      
+      // Step 5: Fetch asset details
+      diagnostics.step = 'assetDetails';
+      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      detailsUrl.searchParams.append('id', assetIds.join(','));
+      detailsUrl.searchParams.append('fetchMetadata', 'effective');
+      detailsUrl.searchParams.append('fetchOwnership', 'effective');
+      
+      const detailsResponse = await fetch(detailsUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+      
+      if (!detailsResponse.ok) {
+        const errorText = await detailsResponse.text();
+        diagnostics.errors.push(`Assets details API error: ${detailsResponse.status} - ${errorText}`);
+        return res.json(diagnostics);
+      }
+      
+      const detailsData = await detailsResponse.json();
+      const assets = detailsData.items || [];
+      diagnostics.assetDetails = {
+        count: assets.length,
+        sample: assets.slice(0, 3).map((a: any) => ({
+          id: a.id,
+          type: a.type,
+          label: a.label,
+          metadata: a.metadata?.music ? {
+            title: a.metadata.music.title,
+            artist: a.metadata.music.artist,
+            isrc: a.metadata.music.isrc,
+          } : null,
+        })),
+      };
+      
+      // Step 6: Save to database
+      diagnostics.step = 'saveToDb';
+      for (const asset of assets.slice(0, 5)) {
+        try {
+          const music = asset.metadata?.music || {};
+          const title = music.title || asset.label || asset.id;
+          
+          const existing = await storage.getCompositionByYtAssetId(asset.id);
+          if (!existing) {
+            const composition = await storage.createComposition({
+              ytAssetId: asset.id,
+              title: title,
+              iswc: music.iswc || null,
+              hfaCode: music.hfaCode || null,
+              writers: music.writer ? [music.writer] : null,
+              mechanicalRights: 0,
+              performanceRights: 0,
+              synchronizationRights: 0,
+              ownershipStatus: 'insufficient',
+            });
+            diagnostics.savedAssets.push({
+              id: composition.id,
+              title: composition.title,
+              ytAssetId: asset.id,
+            });
+          } else {
+            diagnostics.savedAssets.push({
+              id: existing.id,
+              title: existing.title,
+              ytAssetId: asset.id,
+              status: 'already_exists',
+            });
+          }
+        } catch (saveError: any) {
+          diagnostics.errors.push(`Save error for ${asset.id}: ${saveError.message}`);
+        }
+      }
+      
+      diagnostics.step = 'complete';
+      res.json(diagnostics);
+    } catch (error: any) {
+      diagnostics.errors.push(`General error: ${error.message}`);
+      res.json(diagnostics);
+    }
+  });
+
   // Debug endpoint to check raw CMS assets
   app.get("/api/youtube/raw-assets", async (req, res) => {
     try {
