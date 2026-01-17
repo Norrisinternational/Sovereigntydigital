@@ -879,9 +879,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({ error: 'No access token', contentOwner });
       }
 
-      // Fetch raw assets without any filtering
-      const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      // Use assetSearch endpoint to list assets (assets endpoint requires specific IDs)
+      const url = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
       url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      url.searchParams.append('pageSize', '50');
       
       const response = await fetch(url.toString(), {
         headers: {
