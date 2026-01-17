@@ -12,11 +12,21 @@ async function getCustomCredentialsToken(): Promise<string | null> {
     const refreshToken = await storage.getSetting('google_refresh_token');
     const expiresAtStr = await storage.getSetting('google_token_expires_at');
     
+    console.log('Checking custom credentials:', {
+      hasClientId: !!clientId,
+      hasClientSecret: !!clientSecret,
+      hasAccessToken: !!(accessToken && accessToken.length > 0),
+      hasRefreshToken: !!(refreshToken && refreshToken.length > 0),
+      expiresAt: expiresAtStr || 'not set'
+    });
+    
     if (!clientId || !clientSecret) {
+      console.log('Custom credentials not configured (missing client ID or secret)');
       return null; // Custom credentials not configured
     }
     
     if (!accessToken && !refreshToken) {
+      console.log('Not authorized yet (no access token or refresh token)');
       return null; // Not authorized yet
     }
     
