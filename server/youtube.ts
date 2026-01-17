@@ -246,8 +246,10 @@ function extractAssetMetadata(asset: any): CMSAsset {
   const web = webMetadata.web || {};
   
   // Get the primary title from any available metadata
+  // Note: asset.label can be an array, so handle that case
+  const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
   const title = music.title || web.title || movieMetadata.movie?.title || 
-                tvMetadata.tvEpisode?.title || asset.label || 'Untitled';
+                tvMetadata.tvEpisode?.title || labelStr || 'Untitled';
   
   // Extract writers/composers from music metadata
   const writers: string[] = [];
@@ -268,9 +270,10 @@ function extractAssetMetadata(asset: any): CMSAsset {
     });
   }
 
-  // Map asset type
+  // Map asset type (API returns lowercase, normalize to uppercase for our types)
   let assetType: CMSAsset['type'] = 'OTHER';
-  switch (asset.type) {
+  const typeUpperCase = (asset.type || '').toUpperCase();
+  switch (typeUpperCase) {
     case 'COMPOSITION': assetType = 'COMPOSITION'; break;
     case 'SOUND_RECORDING': assetType = 'SOUND_RECORDING'; break;
     case 'MUSIC_VIDEO': assetType = 'MUSIC_VIDEO'; break;

@@ -978,8 +978,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       diagnostics.step = 'saveToDb';
       for (const asset of assets.slice(0, 5)) {
         try {
-          const music = asset.metadata?.music || {};
-          const title = music.title || asset.label || asset.id;
+          const metadata = asset.metadata || [];
+          const musicMetadata = Array.isArray(metadata) ? metadata.find((m: any) => m.music) : null;
+          const music = musicMetadata?.music || {};
+          const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
+          const title = music.title || labelStr || asset.id;
           
           const existing = await storage.getCompositionByYtAssetId(asset.id);
           if (!existing) {
