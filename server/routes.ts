@@ -862,6 +862,70 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Debug endpoint to check raw CMS assets
+  app.get("/api/youtube/raw-assets", async (req, res) => {
+    try {
+      const contentOwner = await getContentOwner();
+      if (!contentOwner) {
+        return res.json({ error: 'No content owner access', contentOwner: null });
+      }
+
+      // Get access token
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      let accessToken = await storage.getSetting('google_access_token');
+      
+      if (!accessToken) {
+        return res.json({ error: 'No access token', contentOwner });
+      }
+
+      // Fetch raw assets without any filtering
+      const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      
+      const response = await fetch(url.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        return res.json({ 
+          error: 'API error', 
+          status: response.status, 
+          details: errorText,
+          contentOwner 
+        });
+      }
+
+      const data = await response.json();
+      const assets = data.items || [];
+      
+      // Summarize asset types
+      const typeSummary: Record<string, number> = {};
+      assets.forEach((a: any) => {
+        typeSummary[a.type || 'UNKNOWN'] = (typeSummary[a.type || 'UNKNOWN'] || 0) + 1;
+      });
+
+      res.json({
+        contentOwner: contentOwner.displayName,
+        totalAssets: assets.length,
+        hasNextPage: !!data.nextPageToken,
+        typeSummary,
+        sampleAssets: assets.slice(0, 5).map((a: any) => ({
+          id: a.id,
+          type: a.type,
+          label: a.label,
+          status: a.status,
+        })),
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Debug endpoint to check current server state
   app.get("/api/debug/server-info", async (req, res) => {
     const accessToken = await storage.getSetting('google_access_token');
