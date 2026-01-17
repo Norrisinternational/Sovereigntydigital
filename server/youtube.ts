@@ -303,8 +303,8 @@ function extractAssetMetadata(asset: any): CMSAsset {
   };
 }
 
-// Asset types to fetch from CMS - include all known types
-const SUPPORTED_ASSET_TYPES = ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO', 'WEB', 'MOVIE', 'TV_EPISODE', 'OTHER'];
+// Asset types to fetch from CMS - include all known types (lowercase as returned by API)
+const SUPPORTED_ASSET_TYPES = ['composition', 'sound_recording', 'music_video', 'web', 'movie', 'tv_episode', 'art_track_video'];
 
 export async function fetchAllCMSAssets(
   maxResults: number = 500, 
@@ -320,7 +320,7 @@ export async function fetchAllCMSAssets(
 
     console.log(`=== CMS Asset Sync Started ===`);
     console.log(`Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
-    console.log(`Fetching up to ${maxResults} assets of types: ${assetTypes.join(', ')}`);
+    console.log(`Fetching up to ${maxResults} assets`);
     
     const accessToken = await getYouTubePartnerAccessToken();
     const allAssets: CMSAsset[] = [];
@@ -328,50 +328,95 @@ export async function fetchAllCMSAssets(
     let pageCount = 0;
     const assetTypeCounts: Record<string, number> = {};
 
+    // Step 1: Use assetSearch to get asset IDs (the /assets endpoint requires specific IDs)
     do {
-      const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
-      url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-      url.searchParams.append('fetchMetadata', 'METADATA_EFFECTIVE');
-      url.searchParams.append('fetchOwnership', 'OWNERSHIP_EFFECTIVE');
+      const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+      searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      searchUrl.searchParams.append('pageSize', '50');
       if (pageToken) {
-        url.searchParams.append('pageToken', pageToken);
+        searchUrl.searchParams.append('pageToken', pageToken);
       }
 
-      const response = await fetch(url.toString(), {
+      const searchResponse = await fetch(searchUrl.toString(), {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Accept': 'application/json',
         },
       });
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('Assets API error:', response.status, errorText);
+      if (!searchResponse.ok) {
+        const errorText = await searchResponse.text();
+        console.error('AssetSearch API error:', searchResponse.status, errorText);
         break;
       }
 
-      const data = await response.json();
-      const assets = data.items || [];
+      const searchData = await searchResponse.json();
+      const searchResults = searchData.items || [];
       pageCount++;
-      console.log(`  Page ${pageCount}: Retrieved ${assets.length} raw assets`);
+      console.log(`  Page ${pageCount}: Found ${searchResults.length} assets`);
       
-      // Log raw asset types for debugging
-      const rawTypes: Record<string, number> = {};
-      assets.forEach((a: any) => {
-        rawTypes[a.type || 'UNKNOWN'] = (rawTypes[a.type || 'UNKNOWN'] || 0) + 1;
-      });
-      console.log(`  Raw asset types on this page:`, JSON.stringify(rawTypes));
+      if (searchResults.length === 0) break;
 
-      for (const asset of assets) {
-        if (allAssets.length >= maxResults) break;
+      // Get asset IDs from search results
+      const assetIds = searchResults
+        .filter((item: any) => {
+          const type = (item.type || '').toLowerCase();
+          return assetTypes.includes(type);
+        })
+        .map((item: any) => item.id)
+        .slice(0, Math.min(50, maxResults - allAssets.length));
+
+      if (assetIds.length === 0) {
+        pageToken = searchData.nextPageToken || undefined;
+        continue;
+      }
+
+      console.log(`  Fetching details for ${assetIds.length} assets...`);
+
+      // Step 2: Fetch full asset details using the assets endpoint with specific IDs
+      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      detailsUrl.searchParams.append('id', assetIds.join(','));
+      detailsUrl.searchParams.append('fetchMetadata', 'effective');
+      detailsUrl.searchParams.append('fetchOwnership', 'effective');
+
+      const detailsResponse = await fetch(detailsUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+
+      if (!detailsResponse.ok) {
+        const errorText = await detailsResponse.text();
+        console.error('Assets details API error:', detailsResponse.status, errorText);
+        // Continue with search results only
+        for (const item of searchResults) {
+          if (allAssets.length >= maxResults) break;
+          const type = (item.type || '').toLowerCase();
+          if (assetTypes.includes(type)) {
+            assetTypeCounts[type] = (assetTypeCounts[type] || 0) + 1;
+            allAssets.push({
+              id: item.id,
+              type: type.toUpperCase() as CMSAsset['type'],
+              title: item.id, // Use ID as fallback title
+              description: '',
+            });
+          }
+        }
+      } else {
+        const detailsData = await detailsResponse.json();
+        const detailedAssets = detailsData.items || [];
         
-        // Check if asset type is in our supported list
-        if (asset.id && assetTypes.includes(asset.type)) {
+        for (const asset of detailedAssets) {
+          if (allAssets.length >= maxResults) break;
+          
           const extractedAsset = extractAssetMetadata(asset);
           allAssets.push(extractedAsset);
           
           // Track counts by type
-          assetTypeCounts[asset.type] = (assetTypeCounts[asset.type] || 0) + 1;
+          const type = (asset.type || 'unknown').toLowerCase();
+          assetTypeCounts[type] = (assetTypeCounts[type] || 0) + 1;
           
           // Log first few assets for debugging
           if (allAssets.length <= 5) {
@@ -383,7 +428,7 @@ export async function fetchAllCMSAssets(
         }
       }
 
-      pageToken = data.nextPageToken || undefined;
+      pageToken = searchData.nextPageToken || undefined;
       
       if (allAssets.length >= maxResults) {
         console.log(`  Reached maximum limit of ${maxResults} assets`);
