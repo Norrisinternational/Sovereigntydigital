@@ -434,6 +434,120 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // CSV Import endpoint for bulk data from BMI/ASCAP/Songview/MLC
+  app.post("/api/import/csv", async (req, res) => {
+    try {
+      const { source, data } = req.body;
+      
+      if (!source || !['bmi', 'ascap', 'songview', 'mlc'].includes(source.toLowerCase())) {
+        return res.status(400).json({ error: 'Invalid source. Must be: bmi, ascap, songview, or mlc' });
+      }
+      
+      if (!Array.isArray(data) || data.length === 0) {
+        return res.status(400).json({ error: 'Data must be a non-empty array of rows' });
+      }
+      
+      const normalizedSource = source.toLowerCase();
+      let matched = 0;
+      let notFound = 0;
+      const results: any[] = [];
+      
+      for (const row of data) {
+        const title = row.title || row.Title || row.TITLE || row.work_title || row.songTitle;
+        const iswc = row.iswc || row.ISWC || row.work_id;
+        const status = row.status || 'verified';
+        const notes = row.notes || row.Notes || '';
+        
+        if (!title && !iswc) {
+          notFound++;
+          continue;
+        }
+        
+        // Try to find matching composition by title or ISWC
+        const allCompositions = await storage.searchAndFilterCompositions(title || null, null);
+        let matchedComposition = allCompositions.find(c => 
+          (title && c.title.toLowerCase() === title.toLowerCase()) ||
+          (iswc && c.iswc === iswc)
+        );
+        
+        if (matchedComposition) {
+          // Update verification status based on source
+          if (normalizedSource === 'bmi') {
+            await storage.updateBMIVerification(matchedComposition.id, status, notes);
+          } else if (normalizedSource === 'ascap') {
+            await storage.updateASCAPVerification(matchedComposition.id, status, notes);
+          } else if (normalizedSource === 'songview') {
+            await storage.updateSongviewVerification(matchedComposition.id, status, notes);
+          } else if (normalizedSource === 'mlc') {
+            await storage.updateMLCVerification(matchedComposition.id, status, notes);
+          }
+          matched++;
+          results.push({ title, status: 'matched', compositionId: matchedComposition.id });
+        } else {
+          notFound++;
+          results.push({ title, status: 'not_found' });
+        }
+      }
+      
+      res.json({
+        source: normalizedSource,
+        totalRows: data.length,
+        matched,
+        notFound,
+        results: results.slice(0, 50)
+      });
+    } catch (error: any) {
+      console.error('CSV import error:', error);
+      res.status(500).json({ error: 'Failed to import CSV data' });
+    }
+  });
+
+  // Cross-platform stats endpoint
+  app.get("/api/stats/platforms", async (req, res) => {
+    try {
+      const compositions = await storage.searchAndFilterCompositions(null, null);
+      
+      const stats = {
+        total: compositions.length,
+        youtube: compositions.filter(c => c.ytAssetId).length,
+        bmi: {
+          verified: compositions.filter(c => c.bmiStatus === 'verified').length,
+          conflict: compositions.filter(c => c.bmiStatus === 'conflict').length,
+          notFound: compositions.filter(c => c.bmiStatus === 'not_found').length,
+          pending: compositions.filter(c => !c.bmiStatus || c.bmiStatus === 'pending').length,
+        },
+        ascap: {
+          verified: compositions.filter(c => c.ascapStatus === 'verified').length,
+          conflict: compositions.filter(c => c.ascapStatus === 'conflict').length,
+          notFound: compositions.filter(c => c.ascapStatus === 'not_found').length,
+          pending: compositions.filter(c => !c.ascapStatus || c.ascapStatus === 'pending').length,
+        },
+        songview: {
+          verified: compositions.filter(c => c.songviewStatus === 'verified').length,
+          conflict: compositions.filter(c => c.songviewStatus === 'conflict').length,
+          notFound: compositions.filter(c => c.songviewStatus === 'not_found').length,
+          pending: compositions.filter(c => !c.songviewStatus || c.songviewStatus === 'pending').length,
+        },
+        mlc: {
+          verified: compositions.filter(c => c.mlcStatus === 'verified').length,
+          conflict: compositions.filter(c => c.mlcStatus === 'conflict').length,
+          notFound: compositions.filter(c => c.mlcStatus === 'not_found').length,
+          pending: compositions.filter(c => !c.mlcStatus || c.mlcStatus === 'pending').length,
+        },
+        ownership: {
+          complete: compositions.filter(c => c.ownershipStatus === 'complete').length,
+          insufficient: compositions.filter(c => c.ownershipStatus === 'insufficient').length,
+          conflict: compositions.filter(c => c.ownershipStatus === 'conflict').length,
+        }
+      };
+      
+      res.json(stats);
+    } catch (error) {
+      console.error('Error fetching platform stats:', error);
+      res.status(500).json({ error: 'Failed to fetch platform stats' });
+    }
+  });
+
   // MLC Search API - Search MLC database by song title
   app.post("/api/search/mlc", async (req, res) => {
     try {

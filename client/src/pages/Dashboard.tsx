@@ -1,15 +1,27 @@
 import MetricCard from "@/components/MetricCard";
 import SongCard from "@/components/SongCard";
 import OwnershipCharts from "@/components/OwnershipCharts";
-import { Music2, AlertTriangle, TrendingUp, BarChart3 } from "lucide-react";
+import { Music2, AlertTriangle, TrendingUp, BarChart3, Youtube, Building2, FileCheck, Database } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import type { Composition } from "@shared/schema";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
+
+interface PlatformStats {
+  total: number;
+  youtube: number;
+  bmi: { verified: number; conflict: number; notFound: number; pending: number; };
+  ascap: { verified: number; conflict: number; notFound: number; pending: number; };
+  songview: { verified: number; conflict: number; notFound: number; pending: number; };
+  mlc: { verified: number; conflict: number; notFound: number; pending: number; };
+  ownership: { complete: number; insufficient: number; conflict: number; };
+}
 
 export default function Dashboard() {
   const [, setLocation] = useLocation();
@@ -17,6 +29,10 @@ export default function Dashboard() {
 
   const { data: compositions = [], isLoading } = useQuery<Composition[]>({
     queryKey: ['/api/compositions'],
+  });
+
+  const { data: platformStats } = useQuery<PlatformStats>({
+    queryKey: ['/api/stats/platforms'],
   });
 
   const syncMutation = useMutation({
@@ -75,6 +91,7 @@ export default function Dashboard() {
       <Tabs defaultValue="overview" className="w-full">
         <TabsList>
           <TabsTrigger value="overview" data-testid="tab-overview">Overview</TabsTrigger>
+          <TabsTrigger value="platforms" data-testid="tab-platforms">Platforms</TabsTrigger>
           <TabsTrigger value="charts" data-testid="tab-charts">Charts & Analytics</TabsTrigger>
         </TabsList>
 
@@ -158,6 +175,171 @@ export default function Dashboard() {
                   >
                     Review Conflicts
                   </Button>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="platforms" className="mt-4">
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">YouTube CMS</CardTitle>
+                  <Youtube className="h-4 w-4 text-red-500" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{platformStats?.youtube || 0}</div>
+                  <p className="text-xs text-muted-foreground">Assets synced</p>
+                </CardContent>
+              </Card>
+              
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">BMI</CardTitle>
+                  <Building2 className="h-4 w-4 text-blue-500" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{platformStats?.bmi?.verified || 0}</div>
+                  <p className="text-xs text-muted-foreground">Verified works</p>
+                  <div className="mt-2">
+                    <Progress value={platformStats?.total ? ((platformStats?.bmi?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" />
+                  </div>
+                </CardContent>
+              </Card>
+              
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">ASCAP</CardTitle>
+                  <FileCheck className="h-4 w-4 text-green-500" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{platformStats?.ascap?.verified || 0}</div>
+                  <p className="text-xs text-muted-foreground">Verified works</p>
+                  <div className="mt-2">
+                    <Progress value={platformStats?.total ? ((platformStats?.ascap?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" />
+                  </div>
+                </CardContent>
+              </Card>
+              
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">MLC</CardTitle>
+                  <Database className="h-4 w-4 text-purple-500" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{platformStats?.mlc?.verified || 0}</div>
+                  <p className="text-xs text-muted-foreground">Verified works</p>
+                  <div className="mt-2">
+                    <Progress value={platformStats?.total ? ((platformStats?.mlc?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" />
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Platform Collection Status</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Youtube className="h-4 w-4 text-red-500" />
+                        <span className="text-sm font-medium">YouTube CMS</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="secondary">{platformStats?.youtube || 0} assets</Badge>
+                      </div>
+                    </div>
+                    
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="h-4 w-4 text-blue-500" />
+                        <span className="text-sm font-medium">BMI</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="default" className="bg-green-500">{platformStats?.bmi?.verified || 0}</Badge>
+                        {(platformStats?.bmi?.conflict || 0) > 0 && (
+                          <Badge variant="destructive">{platformStats?.bmi?.conflict} conflicts</Badge>
+                        )}
+                        <Badge variant="outline">{platformStats?.bmi?.pending || 0} pending</Badge>
+                      </div>
+                    </div>
+                    
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <FileCheck className="h-4 w-4 text-green-500" />
+                        <span className="text-sm font-medium">ASCAP</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="default" className="bg-green-500">{platformStats?.ascap?.verified || 0}</Badge>
+                        {(platformStats?.ascap?.conflict || 0) > 0 && (
+                          <Badge variant="destructive">{platformStats?.ascap?.conflict} conflicts</Badge>
+                        )}
+                        <Badge variant="outline">{platformStats?.ascap?.pending || 0} pending</Badge>
+                      </div>
+                    </div>
+                    
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="h-4 w-4 text-orange-500" />
+                        <span className="text-sm font-medium">Songview</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="default" className="bg-green-500">{platformStats?.songview?.verified || 0}</Badge>
+                        {(platformStats?.songview?.conflict || 0) > 0 && (
+                          <Badge variant="destructive">{platformStats?.songview?.conflict} conflicts</Badge>
+                        )}
+                        <Badge variant="outline">{platformStats?.songview?.pending || 0} pending</Badge>
+                      </div>
+                    </div>
+                    
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Database className="h-4 w-4 text-purple-500" />
+                        <span className="text-sm font-medium">MLC</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="default" className="bg-green-500">{platformStats?.mlc?.verified || 0}</Badge>
+                        {(platformStats?.mlc?.conflict || 0) > 0 && (
+                          <Badge variant="destructive">{platformStats?.mlc?.conflict} conflicts</Badge>
+                        )}
+                        <Badge variant="outline">{platformStats?.mlc?.pending || 0} pending</Badge>
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Import Data</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <p className="text-sm text-muted-foreground">
+                    Upload CSV exports from BMI, ASCAP, Songview, or MLC to match against your catalog and update verification status.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setLocation('/settings')} data-testid="button-import-bmi">
+                      <Building2 className="h-4 w-4 mr-2" />
+                      Import BMI
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setLocation('/settings')} data-testid="button-import-ascap">
+                      <FileCheck className="h-4 w-4 mr-2" />
+                      Import ASCAP
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setLocation('/settings')} data-testid="button-import-songview">
+                      <Building2 className="h-4 w-4 mr-2" />
+                      Import Songview
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setLocation('/settings')} data-testid="button-import-mlc">
+                      <Database className="h-4 w-4 mr-2" />
+                      Import MLC
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
             </div>
