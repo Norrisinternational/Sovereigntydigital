@@ -234,40 +234,43 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
 }
 
 // Extract metadata from YouTube Partner API asset response
+// API returns metadata as a flat object: {title, artist, isrc, album, label, ...}
 function extractAssetMetadata(asset: any): CMSAsset {
-  const metadata = asset.metadata || [];
-  const musicMetadata = metadata.find((m: any) => m.music) || {};
-  const webMetadata = metadata.find((m: any) => m.web) || {};
-  const movieMetadata = metadata.find((m: any) => m.movie) || {};
-  const tvMetadata = metadata.find((m: any) => m.tvEpisode) || {};
+  const metadata = asset.metadata || {};
   
-  // Extract music-specific metadata
-  const music = musicMetadata.music || {};
-  const web = webMetadata.web || {};
-  
-  // Get the primary title from any available metadata
-  // Note: asset.label can be an array, so handle that case
+  // Get the label (can be an array or string)
   const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
-  const title = music.title || web.title || movieMetadata.movie?.title || 
-                tvMetadata.tvEpisode?.title || labelStr || 'Untitled';
   
-  // Extract writers/composers from music metadata
-  const writers: string[] = [];
-  if (music.composer) writers.push(music.composer);
-  if (music.writer) writers.push(music.writer);
-  if (music.originalPublishers) {
-    music.originalPublishers.forEach((pub: string) => {
-      if (!writers.includes(pub)) writers.push(pub);
-    });
+  // Title priority: metadata.title > label > asset ID
+  const title = metadata.title || labelStr || asset.id || 'Untitled';
+  
+  // Extract artists (can be an array)
+  const artists: string[] = [];
+  if (metadata.artist) {
+    if (Array.isArray(metadata.artist)) {
+      artists.push(...metadata.artist);
+    } else {
+      artists.push(metadata.artist);
+    }
   }
   
-  // Extract artists
-  const artists: string[] = [];
-  if (music.artist) artists.push(music.artist);
-  if (music.performers && Array.isArray(music.performers)) {
-    music.performers.forEach((p: string) => {
-      if (!artists.includes(p)) artists.push(p);
-    });
+  // Extract writers/composers
+  const writers: string[] = [];
+  if (metadata.composer) {
+    if (Array.isArray(metadata.composer)) {
+      writers.push(...metadata.composer);
+    } else {
+      writers.push(metadata.composer);
+    }
+  }
+  if (metadata.writer) {
+    if (Array.isArray(metadata.writer)) {
+      metadata.writer.forEach((w: string) => {
+        if (!writers.includes(w)) writers.push(w);
+      });
+    } else if (!writers.includes(metadata.writer)) {
+      writers.push(metadata.writer);
+    }
   }
 
   // Map asset type (API returns lowercase, normalize to uppercase for our types)
@@ -283,25 +286,36 @@ function extractAssetMetadata(asset: any): CMSAsset {
     default: assetType = 'OTHER';
   }
 
+  // Format release date if available
+  let releaseDate: string | undefined;
+  if (metadata.releaseDate) {
+    const rd = metadata.releaseDate;
+    if (rd.year) {
+      releaseDate = `${rd.year}${rd.month ? '-' + String(rd.month).padStart(2, '0') : ''}${rd.day ? '-' + String(rd.day).padStart(2, '0') : ''}`;
+    }
+  }
+
   return {
     id: asset.id,
     type: assetType,
     title,
-    description: music.notes || web.notes || '',
-    customId: asset.customId || music.customId || undefined,
-    iswc: music.iswc || undefined,
-    isrc: music.isrc || undefined,
-    hfaCode: music.hfaCode || undefined,
-    label: music.label || asset.label || undefined,
+    description: metadata.notes || '',
+    customId: asset.customId || metadata.customId || undefined,
+    iswc: metadata.iswc || undefined,
+    isrc: metadata.isrc || undefined,
+    hfaCode: metadata.hfaCode || undefined,
+    label: metadata.label || labelStr || undefined,
     artists: artists.length > 0 ? artists : undefined,
     writers: writers.length > 0 ? writers : undefined,
-    album: music.album || undefined,
-    releaseDate: music.releaseDate || undefined,
+    album: metadata.album || undefined,
+    releaseDate,
     territory: asset.territory || undefined,
     metadata: {
       ownershipConflicts: asset.ownershipConflicts,
       status: asset.status,
       timeCreated: asset.timeCreated,
+      genre: metadata.genre,
+      grid: metadata.grid,
     },
   };
 }

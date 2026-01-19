@@ -904,8 +904,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Step 3: Use the SAME fetchAllCMSAssets function that works in sync-debug
+      // Fetch up to 2000 assets to cover full catalog
       diagnostics.step = 'fetchAssets';
-      const cmsAssets = await fetchAllCMSAssets(500);
+      const cmsAssets = await fetchAllCMSAssets(2000);
       diagnostics.assetsFromCMS = cmsAssets.length;
       
       if (cmsAssets.length === 0) {
