@@ -1113,7 +1113,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Debug endpoint to check raw CMS assets
+  // Debug endpoint to check raw CMS assets - paginates through ALL assets
   app.get("/api/youtube/raw-assets", async (req, res) => {
     try {
       const contentOwner = await getContentOwner();
@@ -1121,57 +1121,90 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({ error: 'No content owner access', contentOwner: null });
       }
 
-      // Get access token
-      const clientId = process.env.GOOGLE_CLIENT_ID;
-      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
       let accessToken = await storage.getSetting('google_access_token');
       
       if (!accessToken) {
         return res.json({ error: 'No access token', contentOwner });
       }
 
-      // Use assetSearch endpoint to list assets (assets endpoint requires specific IDs)
-      const url = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
-      url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-      url.searchParams.append('pageSize', '50');
+      // Paginate through ALL assets
+      let pageToken: string | undefined = undefined;
+      let totalAssets = 0;
+      const typeSummary: Record<string, number> = {};
+      let pages = 0;
+      const allAssetIds: string[] = [];
       
-      const response = await fetch(url.toString(), {
+      do {
+        const url = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+        url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+        url.searchParams.append('pageSize', '50');
+        if (pageToken) {
+          url.searchParams.append('pageToken', pageToken);
+        }
+        
+        const response = await fetch(url.toString(), {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Accept': 'application/json',
+          },
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          return res.json({ 
+            error: 'API error', 
+            status: response.status, 
+            details: errorText,
+            contentOwner,
+            assetsFoundSoFar: totalAssets,
+          });
+        }
+
+        const data = await response.json();
+        const assets = data.items || [];
+        pages++;
+        totalAssets += assets.length;
+        
+        assets.forEach((a: any) => {
+          typeSummary[a.type || 'UNKNOWN'] = (typeSummary[a.type || 'UNKNOWN'] || 0) + 1;
+          allAssetIds.push(a.id);
+        });
+
+        pageToken = data.nextPageToken || undefined;
+      } while (pageToken);
+
+      // Now fetch details for first 5 to check metadata structure
+      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      detailsUrl.searchParams.append('id', allAssetIds.slice(0, 5).join(','));
+      detailsUrl.searchParams.append('fetchMetadata', 'effective');
+      
+      const detailsResponse = await fetch(detailsUrl.toString(), {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Accept': 'application/json',
         },
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        return res.json({ 
-          error: 'API error', 
-          status: response.status, 
-          details: errorText,
-          contentOwner 
-        });
-      }
-
-      const data = await response.json();
-      const assets = data.items || [];
       
-      // Summarize asset types
-      const typeSummary: Record<string, number> = {};
-      assets.forEach((a: any) => {
-        typeSummary[a.type || 'UNKNOWN'] = (typeSummary[a.type || 'UNKNOWN'] || 0) + 1;
-      });
-
-      res.json({
-        contentOwner: contentOwner.displayName,
-        totalAssets: assets.length,
-        hasNextPage: !!data.nextPageToken,
-        typeSummary,
-        sampleAssets: assets.slice(0, 5).map((a: any) => ({
+      let assetDetails: any[] = [];
+      if (detailsResponse.ok) {
+        const detailsData = await detailsResponse.json();
+        assetDetails = (detailsData.items || []).map((a: any) => ({
           id: a.id,
           type: a.type,
           label: a.label,
+          labelExtracted: Array.isArray(a.label) ? a.label[0] : a.label,
+          metadata: a.metadata,
           status: a.status,
-        })),
+        }));
+      }
+
+      res.json({
+        contentOwner: contentOwner.displayName,
+        totalAssets,
+        pages,
+        typeSummary,
+        sampleAssetDetails: assetDetails,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
