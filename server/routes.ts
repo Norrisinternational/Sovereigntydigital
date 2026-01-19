@@ -903,14 +903,78 @@ export async function registerRoutes(app: Express): Promise<Server> {
         diagnostics.deleted = ytCompIds.length;
       }
 
-      // Step 3: Use the SAME fetchAllCMSAssets function that works in sync-debug
-      // Fetch up to 2000 assets to cover full catalog
+      // Step 3: Fetch assets using the same logic as raw-assets (which works)
       diagnostics.step = 'fetchAssets';
-      const cmsAssets = await fetchAllCMSAssets(2000);
-      diagnostics.assetsFromCMS = cmsAssets.length;
       
-      if (cmsAssets.length === 0) {
-        diagnostics.errors.push('fetchAllCMSAssets returned 0 assets');
+      // Get access token directly (same as raw-assets)
+      const accessToken = await storage.getSetting('google_access_token');
+      if (!accessToken) {
+        diagnostics.errors.push('No access token found in storage');
+        return res.json(diagnostics);
+      }
+      diagnostics.hasToken = true;
+      
+      // Manually paginate through all assets (same logic as raw-assets)
+      const allAssets: any[] = [];
+      let pageToken: string | undefined = undefined;
+      let pages = 0;
+      
+      do {
+        const url = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+        url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+        url.searchParams.append('pageSize', '50');
+        if (pageToken) {
+          url.searchParams.append('pageToken', pageToken);
+        }
+        
+        const response = await fetch(url.toString(), {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Accept': 'application/json',
+          },
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          diagnostics.errors.push(`AssetSearch error on page ${pages}: ${response.status} - ${errorText}`);
+          break;
+        }
+
+        const data = await response.json();
+        const assets = data.items || [];
+        pages++;
+        
+        // Collect asset IDs for this batch
+        const batchIds = assets.map((a: any) => a.id);
+        
+        if (batchIds.length > 0) {
+          // Fetch details for this batch
+          const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+          detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+          detailsUrl.searchParams.append('id', batchIds.join(','));
+          detailsUrl.searchParams.append('fetchMetadata', 'effective');
+          
+          const detailsResponse = await fetch(detailsUrl.toString(), {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+              'Accept': 'application/json',
+            },
+          });
+          
+          if (detailsResponse.ok) {
+            const detailsData = await detailsResponse.json();
+            allAssets.push(...(detailsData.items || []));
+          }
+        }
+
+        pageToken = data.nextPageToken || undefined;
+      } while (pageToken && allAssets.length < 2000);
+      
+      diagnostics.pages = pages;
+      diagnostics.assetsFromCMS = allAssets.length;
+      
+      if (allAssets.length === 0) {
+        diagnostics.errors.push('Direct asset fetch returned 0 assets');
         return res.json(diagnostics);
       }
 
@@ -918,14 +982,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
       diagnostics.step = 'saveAssets';
       const savedAssets: any[] = [];
       
-      for (const asset of cmsAssets) {
+      for (const asset of allAssets) {
         try {
+          // Extract metadata from raw API response
+          const metadata = asset.metadata || {};
+          const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
+          const title = metadata.title || labelStr || asset.id || 'Untitled';
+          
+          // Extract writers
+          const writers: string[] = [];
+          if (metadata.composer) {
+            if (Array.isArray(metadata.composer)) writers.push(...metadata.composer);
+            else writers.push(metadata.composer);
+          }
+          if (metadata.writer) {
+            if (Array.isArray(metadata.writer)) {
+              metadata.writer.forEach((w: string) => { if (!writers.includes(w)) writers.push(w); });
+            } else if (!writers.includes(metadata.writer)) {
+              writers.push(metadata.writer);
+            }
+          }
+          
           const composition = await storage.createComposition({
             ytAssetId: asset.id,
-            title: asset.title,
-            iswc: asset.iswc || null,
-            hfaCode: asset.hfaCode || null,
-            writers: asset.writers || null,
+            title: title,
+            iswc: metadata.iswc || null,
+            hfaCode: metadata.hfaCode || null,
+            writers: writers.length > 0 ? writers : null,
             mechanicalRights: 0,
             performanceRights: 0,
             synchronizationRights: 0,
