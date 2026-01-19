@@ -339,6 +339,10 @@ export async function fetchAllCMSAssets(
     console.log(`Content Owner: ${contentOwner.displayName} (${contentOwner.id})`);
     console.log(`Fetching up to ${maxResults} assets`);
     
+    // Normalize asset types to lowercase for comparison
+    const normalizedTypes = assetTypes.map(t => t.toLowerCase());
+    console.log(`Asset types filter: ${normalizedTypes.join(', ')}`);
+    
     const accessToken = await getYouTubePartnerAccessToken();
     const allAssets: CMSAsset[] = [];
     let pageToken: string | undefined = undefined;
@@ -374,16 +378,21 @@ export async function fetchAllCMSAssets(
       
       if (searchResults.length === 0) break;
 
-      // Get asset IDs from search results
+      // Get asset IDs from search results (filter by normalized types)
       const assetIds = searchResults
         .filter((item: any) => {
           const type = (item.type || '').toLowerCase();
-          return assetTypes.includes(type);
+          return normalizedTypes.includes(type);
         })
         .map((item: any) => item.id)
         .slice(0, Math.min(50, maxResults - allAssets.length));
 
+      console.log(`  Page ${pageCount} filtered ${assetIds.length} matching assets from ${searchResults.length} results`);
+      
       if (assetIds.length === 0) {
+        // Log the types we're seeing but not matching
+        const typesInPage = Array.from(new Set(searchResults.map((item: any) => (item.type || 'unknown').toLowerCase())));
+        console.log(`    Types in this page: ${typesInPage.join(', ')}`);
         pageToken = searchData.nextPageToken || undefined;
         continue;
       }
@@ -477,7 +486,8 @@ export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeV
     }
 
     // Use the enhanced function but filter to compositions only for backward compatibility
-    const cmsAssets = await fetchAllCMSAssets(maxResults, ['COMPOSITION', 'SOUND_RECORDING', 'MUSIC_VIDEO']);
+    // Pass lowercase types to match API response format
+    const cmsAssets = await fetchAllCMSAssets(maxResults, ['composition', 'sound_recording', 'music_video']);
     
     // Convert CMSAsset to YouTubeVideo format for backward compatibility
     return cmsAssets.map(asset => ({
