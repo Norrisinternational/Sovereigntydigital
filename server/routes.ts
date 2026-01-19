@@ -863,143 +863,59 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Clean sync - deletes old YouTube-synced compositions and re-syncs fresh
+  // Uses the same fetchAllCMSAssets function that works in other endpoints
   app.get("/api/youtube/clean-sync", async (req, res) => {
+    const diagnostics: any = {
+      version: 'v2-unified',
+      step: 'init',
+      deleted: 0,
+      contentOwner: null,
+      assetsFromCMS: 0,
+      synced: 0,
+      errors: [],
+    };
+    
     try {
+      // Step 1: Check content owner
+      diagnostics.step = 'contentOwner';
       const contentOwner = await getContentOwner();
       if (!contentOwner) {
-        return res.json({ error: 'No content owner access' });
+        diagnostics.errors.push('No content owner access');
+        return res.json(diagnostics);
       }
+      diagnostics.contentOwner = contentOwner.displayName;
 
-      const accessToken = await storage.getSetting('google_access_token');
-      if (!accessToken) {
-        return res.json({ error: 'No access token' });
-      }
-
-      // Step 1: Delete all compositions that have ytAssetId (synced from YouTube)
+      // Step 2: Delete all compositions that have ytAssetId (synced from YouTube)
+      diagnostics.step = 'deleteOld';
       const allCompositions = await storage.getCompositions();
       const ytCompositions = allCompositions.filter((c: any) => c.ytAssetId);
-      let deleted = 0;
       for (const comp of ytCompositions) {
         await storage.deleteComposition(comp.id);
-        deleted++;
+        diagnostics.deleted++;
       }
 
-      // Step 2: Fetch all assets from CMS using assetSearch with pagination
-      const allAssetIds: { id: string; type: string; label: any }[] = [];
-      let pageToken: string | undefined;
-      const allowedTypes = ['sound_recording', 'composition', 'music_video', 'web', 'art_track_video'];
-      const errors: string[] = [];
+      // Step 3: Use the SAME fetchAllCMSAssets function that works in sync-debug
+      diagnostics.step = 'fetchAssets';
+      const cmsAssets = await fetchAllCMSAssets(500);
+      diagnostics.assetsFromCMS = cmsAssets.length;
       
-      do {
-        const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
-        searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-        searchUrl.searchParams.append('pageSize', '50');
-        if (pageToken) {
-          searchUrl.searchParams.append('pageToken', pageToken);
-        }
-        
-        const searchResponse = await fetch(searchUrl.toString(), {
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
-            'Accept': 'application/json',
-          },
-        });
-        
-        if (!searchResponse.ok) {
-          const errorText = await searchResponse.text();
-          errors.push(`AssetSearch error: ${searchResponse.status} - ${errorText}`);
-          break;
-        }
-        
-        const searchData = await searchResponse.json();
-        const items = searchData.items || [];
-        
-        if (items.length === 0) break;
-        
-        for (const item of items) {
-          const type = (item.type || '').toLowerCase();
-          if (allowedTypes.includes(type)) {
-            allAssetIds.push({ id: item.id, type: item.type, label: item.label });
-          }
-        }
-        
-        pageToken = searchData.nextPageToken;
-      } while (pageToken); // No cap - fetch all pages
+      if (cmsAssets.length === 0) {
+        diagnostics.errors.push('fetchAllCMSAssets returned 0 assets');
+        return res.json(diagnostics);
+      }
 
-      // Create a map of search results for fallback titles
-      const searchResultMap = new Map(allAssetIds.map(a => [a.id, a]));
-
-      // Step 3: Fetch details for all assets in batches of 50
+      // Step 4: Save each asset to database
+      diagnostics.step = 'saveAssets';
       const savedAssets: any[] = [];
-      const batchIds = allAssetIds.map(a => a.id);
       
-      for (let i = 0; i < batchIds.length; i += 50) {
-        const batch = batchIds.slice(i, i + 50);
-        
-        const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
-        detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-        detailsUrl.searchParams.append('id', batch.join(','));
-        detailsUrl.searchParams.append('fetchMetadata', 'effective');
-        
-        const detailsResponse = await fetch(detailsUrl.toString(), {
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
-            'Accept': 'application/json',
-          },
-        });
-        
-        if (!detailsResponse.ok) {
-          const errorText = await detailsResponse.text();
-          errors.push(`Asset details error for batch ${i/50 + 1}: ${detailsResponse.status}`);
-          // Use search result labels as fallback for this batch
-          for (const assetId of batch) {
-            const searchResult = searchResultMap.get(assetId);
-            if (searchResult) {
-              const labelStr = Array.isArray(searchResult.label) ? searchResult.label[0] : searchResult.label;
-              const title = labelStr || assetId;
-              const composition = await storage.createComposition({
-                ytAssetId: assetId,
-                title: title,
-                iswc: null,
-                hfaCode: null,
-                writers: null,
-                mechanicalRights: 0,
-                performanceRights: 0,
-                synchronizationRights: 0,
-                ownershipStatus: 'insufficient',
-              });
-              savedAssets.push({ id: composition.id, title, ytAssetId: assetId, type: searchResult.type });
-            }
-          }
-          continue;
-        }
-        
-        const detailsData = await detailsResponse.json();
-        const assets = detailsData.items || [];
-        
-        for (const asset of assets) {
-          // Get fallback from search results
-          const searchResult = searchResultMap.get(asset.id);
-          const searchLabel = searchResult?.label;
-          const searchLabelStr = Array.isArray(searchLabel) ? searchLabel[0] : searchLabel;
-          
-          // Extract title from metadata
-          const metadata = asset.metadata || [];
-          const musicMetadata = Array.isArray(metadata) ? metadata.find((m: any) => m.music) : null;
-          const webMetadata = Array.isArray(metadata) ? metadata.find((m: any) => m.web) : null;
-          const music = musicMetadata?.music || {};
-          const web = webMetadata?.web || {};
-          
-          const assetLabelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
-          const title = music.title || web.title || assetLabelStr || searchLabelStr || asset.id;
-          
-          // Create composition
+      for (const asset of cmsAssets) {
+        try {
           const composition = await storage.createComposition({
             ytAssetId: asset.id,
-            title: title,
-            iswc: music.iswc || null,
-            hfaCode: music.hfaCode || null,
-            writers: music.writer ? [music.writer] : (music.composer ? [music.composer] : null),
+            title: asset.title,
+            iswc: asset.iswc || null,
+            hfaCode: asset.hfaCode || null,
+            writers: asset.writers || null,
             mechanicalRights: 0,
             performanceRights: 0,
             synchronizationRights: 0,
@@ -1011,21 +927,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
             title: composition.title,
             ytAssetId: asset.id,
             type: asset.type,
-            hasMetadata: !!musicMetadata || !!webMetadata,
           });
+          diagnostics.synced++;
+        } catch (saveError: any) {
+          diagnostics.errors.push(`Save error for ${asset.id}: ${saveError.message}`);
         }
       }
 
-      res.json({
-        success: true,
-        deleted,
-        synced: savedAssets.length,
-        totalAssetsFound: allAssetIds.length,
-        errors: errors.length > 0 ? errors : undefined,
-        assets: savedAssets.slice(0, 30),
-      });
+      diagnostics.step = 'complete';
+      diagnostics.assets = savedAssets.slice(0, 20);
+      res.json(diagnostics);
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      diagnostics.errors.push(`General error: ${error.message}`);
+      res.json(diagnostics);
     }
   });
 
