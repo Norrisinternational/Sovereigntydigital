@@ -14,6 +14,7 @@ import Conflicts from "@/pages/Conflicts";
 import Integrations from "@/pages/Integrations";
 import Territories from "@/pages/Territories";
 import Settings from "@/pages/Settings";
+import Search from "@/pages/Search";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -22,6 +23,7 @@ function Router() {
       <Route path="/" component={Dashboard} />
       <Route path="/catalog" component={SongCatalog} />
       <Route path="/song/:id" component={SongDetail} />
+      <Route path="/search" component={Search} />
       <Route path="/conflicts" component={Conflicts} />
       <Route path="/integrations" component={Integrations} />
       <Route path="/territories" component={Territories} />

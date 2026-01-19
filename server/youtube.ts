@@ -544,3 +544,199 @@ export async function fetchVideoDetails(videoId: string) {
 
   return response.data.items?.[0] || null;
 }
+
+// Search interface for CMS assets
+export interface CMSSearchResult extends CMSAsset {
+  inCatalog: boolean; // Whether asset is already in local database
+  compositionId?: string; // Local composition ID if in catalog
+  ownership?: {
+    territories?: string[];
+    owner?: string;
+    ratio?: number;
+  };
+}
+
+export interface CMSSearchParams {
+  query?: string; // Search by title
+  type?: string; // Filter by asset type
+  isrc?: string; // Search by ISRC
+  iswc?: string; // Search by ISWC
+  page?: number;
+  pageSize?: number;
+}
+
+// Search CMS assets with filtering and mark which are in local catalog
+// When a query is provided, fetches up to maxPages of assets to search through
+// Otherwise returns first page of results for browsing
+export async function searchCMSAssets(
+  params: CMSSearchParams,
+  localAssetIds: Set<string> // Set of ytAssetId values already in catalog
+): Promise<{ assets: CMSSearchResult[]; total: number; nextPageToken?: string }> {
+  try {
+    const contentOwner = await getContentOwner();
+    if (!contentOwner) {
+      console.log('No Content Manager access for search');
+      return { assets: [], total: 0 };
+    }
+
+    const accessToken = await getYouTubePartnerAccessToken();
+    const pageSize = 50; // API page size
+    const maxResultsToReturn = params.pageSize || 50;
+    const hasTextQuery = !!params.query;
+    
+    // If searching by text, we need to fetch more pages and filter server-side
+    // The Partner API doesn't support title/artist search natively
+    const maxPagesToFetch = hasTextQuery ? 10 : 1; // Fetch up to 500 assets when searching by text
+    
+    const allDetailedAssets: CMSSearchResult[] = [];
+    let pageToken: string | undefined = undefined;
+    let totalFetched = 0;
+    let pagesProcessed = 0;
+    
+    do {
+      // Step 1: Search assets
+      const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+      searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      searchUrl.searchParams.append('pageSize', String(pageSize));
+      
+      if (pageToken) {
+        searchUrl.searchParams.append('pageToken', pageToken);
+      }
+      
+      // Add type filter if specified
+      if (params.type && params.type !== 'all') {
+        searchUrl.searchParams.append('type', params.type.toUpperCase());
+      }
+      
+      // Add ISRC/ISWC filters (API supports these directly)
+      if (params.isrc) {
+        searchUrl.searchParams.append('metadataSearchFields', `isrc:${params.isrc}`);
+      }
+      if (params.iswc) {
+        searchUrl.searchParams.append('metadataSearchFields', `iswc:${params.iswc}`);
+      }
+
+      const searchResponse = await fetch(searchUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+
+      if (!searchResponse.ok) {
+        const errorText = await searchResponse.text();
+        console.error('CMS search error:', searchResponse.status, errorText);
+        break;
+      }
+
+      const searchData = await searchResponse.json();
+      const searchResults = searchData.items || [];
+      
+      if (searchResults.length === 0) {
+        pageToken = searchData.nextPageToken;
+        pagesProcessed++;
+        continue;
+      }
+
+      // Get asset IDs for this page
+      const assetIds = searchResults.map((item: any) => item.id);
+
+      // Step 2: Fetch full details with metadata and ownership
+      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      detailsUrl.searchParams.append('id', assetIds.join(','));
+      detailsUrl.searchParams.append('fetchMetadata', 'effective');
+      detailsUrl.searchParams.append('fetchOwnership', 'effective');
+
+      const detailsResponse = await fetch(detailsUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+
+      if (!detailsResponse.ok) {
+        const errorText = await detailsResponse.text();
+        console.error('Asset details error:', detailsResponse.status, errorText);
+        pageToken = searchData.nextPageToken;
+        pagesProcessed++;
+        continue;
+      }
+
+      const detailsData = await detailsResponse.json();
+      const detailedAssets = detailsData.items || [];
+      totalFetched += detailedAssets.length;
+      
+      // Step 3: Transform and filter results
+      for (const asset of detailedAssets) {
+        const extractedAsset = extractAssetMetadata(asset);
+        
+        // Apply text search filter server-side
+        if (params.query) {
+          const queryLower = params.query.toLowerCase();
+          const titleMatch = extractedAsset.title.toLowerCase().includes(queryLower);
+          const artistMatch = extractedAsset.artists?.some(a => a.toLowerCase().includes(queryLower));
+          const writerMatch = extractedAsset.writers?.some(w => w.toLowerCase().includes(queryLower));
+          
+          if (!titleMatch && !artistMatch && !writerMatch) {
+            continue; // Skip non-matching results
+          }
+        }
+        
+        // Check if in local catalog
+        const inCatalog = localAssetIds.has(asset.id);
+        
+        // Extract ownership info from API response
+        let ownership: CMSSearchResult['ownership'];
+        if (asset.ownership) {
+          const ownershipData = asset.ownership.general || asset.ownership;
+          if (Array.isArray(ownershipData)) {
+            const firstOwnership = ownershipData[0];
+            ownership = {
+              territories: firstOwnership?.territories,
+              owner: firstOwnership?.owner,
+              ratio: firstOwnership?.ratio,
+            };
+          } else if (ownershipData.owner) {
+            ownership = {
+              territories: ownershipData.territories,
+              owner: ownershipData.owner,
+              ratio: ownershipData.ratio,
+            };
+          }
+        }
+        
+        allDetailedAssets.push({
+          ...extractedAsset,
+          inCatalog,
+          ownership,
+        });
+        
+        // Stop collecting if we have enough for text search
+        if (hasTextQuery && allDetailedAssets.length >= maxResultsToReturn) {
+          break;
+        }
+      }
+      
+      pageToken = searchData.nextPageToken;
+      pagesProcessed++;
+      
+      // Stop if we have enough results for text search
+      if (hasTextQuery && allDetailedAssets.length >= maxResultsToReturn) {
+        break;
+      }
+      
+    } while (pageToken && pagesProcessed < maxPagesToFetch);
+
+    console.log(`CMS Search: Fetched ${totalFetched} assets across ${pagesProcessed} pages, returned ${allDetailedAssets.length} matching results`);
+
+    return {
+      assets: allDetailedAssets.slice(0, maxResultsToReturn),
+      total: allDetailedAssets.length,
+      nextPageToken: pageToken, // Return for potential future pagination
+    };
+  } catch (error: any) {
+    console.error('Error searching CMS assets:', error.message);
+    return { assets: [], total: 0 };
+  }
+}

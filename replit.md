@@ -49,6 +49,10 @@ Preferred communication style: Simple, everyday language.
 - `/api/compositions` - CRUD operations for song compositions
 - `/api/compositions/:id/claimers` - Ownership claimer management
 - `/api/youtube/sync` - YouTube data synchronization endpoint
+- `/api/youtube/search` - Search YouTube CMS assets with filters (query, type, ISRC, ISWC)
+- `/api/youtube/import-asset` - Import single asset from CMS search into local catalog
+- `/api/import/csv` - Bulk import verification data from BMI/ASCAP/Songview/MLC CSV exports
+- `/api/stats/platforms` - Cross-platform verification statistics
 
 **Data Layer Architecture**:
 - Storage abstraction via `IStorage` interface

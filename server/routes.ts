@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema } from "@shared/schema";
-import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, type CMSAsset } from "./youtube";
+import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
@@ -81,6 +81,131 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Error creating composition:', error);
       res.status(400).json({ error: 'Invalid composition data' });
+    }
+  });
+
+  // YouTube CMS Search endpoint - search assets with filters
+  app.get("/api/youtube/search", async (req, res) => {
+    try {
+      const { query, type, isrc, iswc, pageSize } = req.query;
+      
+      // Get all local compositions to determine which assets are already in catalog
+      const compositions = await storage.searchAndFilterCompositions(null, null);
+      const localAssetIds = new Set<string>(
+        compositions
+          .filter(c => c.ytAssetId)
+          .map(c => c.ytAssetId!)
+      );
+      
+      // Build composition ID lookup for quick reference
+      const assetIdToComposition = new Map<string, { id: string; title: string }>();
+      compositions.forEach(c => {
+        if (c.ytAssetId) {
+          assetIdToComposition.set(c.ytAssetId, { id: c.id, title: c.title });
+        }
+      });
+      
+      const searchParams = {
+        query: query && typeof query === 'string' ? query : undefined,
+        type: type && typeof type === 'string' ? type : undefined,
+        isrc: isrc && typeof isrc === 'string' ? isrc : undefined,
+        iswc: iswc && typeof iswc === 'string' ? iswc : undefined,
+        pageSize: pageSize ? parseInt(String(pageSize), 10) : 50,
+      };
+      
+      const results = await searchCMSAssets(searchParams, localAssetIds);
+      
+      // Enrich results with local composition IDs
+      const enrichedAssets = results.assets.map(asset => {
+        const localComp = assetIdToComposition.get(asset.id);
+        return {
+          ...asset,
+          compositionId: localComp?.id,
+        };
+      });
+      
+      res.json({
+        assets: enrichedAssets,
+        total: results.total,
+        inCatalogCount: enrichedAssets.filter(a => a.inCatalog).length,
+        notInCatalogCount: enrichedAssets.filter(a => !a.inCatalog).length,
+        nextPageToken: results.nextPageToken,
+      });
+    } catch (error: any) {
+      console.error('YouTube search error:', error.message);
+      res.status(500).json({ error: 'Failed to search YouTube CMS' });
+    }
+  });
+
+  // Import a specific asset from CMS search results into local catalog
+  app.post("/api/youtube/import-asset", async (req, res) => {
+    try {
+      const { z } = await import('zod');
+      
+      // Validate request body with Zod
+      const importAssetSchema = z.object({
+        assetId: z.string().min(1, 'Asset ID is required'),
+        title: z.string().optional(),
+        iswc: z.string().nullable().optional(),
+        hfaCode: z.string().nullable().optional(),
+        writers: z.array(z.string()).nullable().optional(),
+        type: z.string().optional(),
+      });
+      
+      const parseResult = importAssetSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return res.status(400).json({ 
+          error: 'Invalid request data',
+          details: parseResult.error.flatten().fieldErrors,
+        });
+      }
+      
+      const { assetId, title, iswc, hfaCode, writers, type } = parseResult.data;
+      
+      // Check if already exists
+      const existing = await storage.getCompositionByYtAssetId(assetId);
+      if (existing) {
+        return res.status(409).json({ 
+          error: 'Asset already in catalog',
+          compositionId: existing.id,
+        });
+      }
+      
+      // New assets start with 0% claims - ownership status is 'insufficient' by definition
+      // Using calculateOwnershipStatus for consistency with other creation flows
+      const mechanicalRights = 0;
+      const performanceRights = 0;
+      const synchronizationRights = 0;
+      const ownershipStatus = calculateOwnershipStatus(mechanicalRights, performanceRights, synchronizationRights);
+      
+      // Create new composition
+      const composition = await storage.createComposition({
+        ytAssetId: assetId,
+        title: title || assetId,
+        iswc: iswc || null,
+        hfaCode: hfaCode || null,
+        writers: writers || null,
+        mechanicalRights,
+        performanceRights,
+        synchronizationRights,
+        ownershipStatus,
+      });
+      
+      // Create info alert
+      await storage.createAlert({
+        compositionId: composition.id,
+        type: 'info',
+        message: `Imported ${type || 'asset'}: "${composition.title}" - needs ownership verification`,
+      });
+      
+      res.status(201).json({
+        success: true,
+        composition,
+        message: `Successfully imported "${composition.title}" to catalog`,
+      });
+    } catch (error: any) {
+      console.error('Asset import error:', error.message);
+      res.status(500).json({ error: 'Failed to import asset' });
     }
   });
 
