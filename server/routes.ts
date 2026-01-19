@@ -885,8 +885,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Step 2: Fetch all assets from CMS using assetSearch with pagination
-      const allAssetIds: string[] = [];
+      const allAssetIds: { id: string; type: string; label: any }[] = [];
       let pageToken: string | undefined;
+      const allowedTypes = ['sound_recording', 'composition', 'music_video', 'web', 'art_track_video'];
+      const errors: string[] = [];
       
       do {
         const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
@@ -903,30 +905,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
           },
         });
         
-        if (!searchResponse.ok) break;
+        if (!searchResponse.ok) {
+          const errorText = await searchResponse.text();
+          errors.push(`AssetSearch error: ${searchResponse.status} - ${errorText}`);
+          break;
+        }
         
         const searchData = await searchResponse.json();
         const items = searchData.items || [];
         
+        if (items.length === 0) break;
+        
         for (const item of items) {
           const type = (item.type || '').toLowerCase();
-          if (['sound_recording', 'composition', 'music_video'].includes(type)) {
-            allAssetIds.push(item.id);
+          if (allowedTypes.includes(type)) {
+            allAssetIds.push({ id: item.id, type: item.type, label: item.label });
           }
         }
         
         pageToken = searchData.nextPageToken;
-      } while (pageToken && allAssetIds.length < 200);
+      } while (pageToken); // No cap - fetch all pages
+
+      // Create a map of search results for fallback titles
+      const searchResultMap = new Map(allAssetIds.map(a => [a.id, a]));
 
       // Step 3: Fetch details for all assets in batches of 50
       const savedAssets: any[] = [];
+      const batchIds = allAssetIds.map(a => a.id);
       
-      for (let i = 0; i < allAssetIds.length; i += 50) {
-        const batchIds = allAssetIds.slice(i, i + 50);
+      for (let i = 0; i < batchIds.length; i += 50) {
+        const batch = batchIds.slice(i, i + 50);
         
         const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
         detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-        detailsUrl.searchParams.append('id', batchIds.join(','));
+        detailsUrl.searchParams.append('id', batch.join(','));
         detailsUrl.searchParams.append('fetchMetadata', 'effective');
         
         const detailsResponse = await fetch(detailsUrl.toString(), {
@@ -936,18 +948,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
           },
         });
         
-        if (!detailsResponse.ok) continue;
+        if (!detailsResponse.ok) {
+          const errorText = await detailsResponse.text();
+          errors.push(`Asset details error for batch ${i/50 + 1}: ${detailsResponse.status}`);
+          // Use search result labels as fallback for this batch
+          for (const assetId of batch) {
+            const searchResult = searchResultMap.get(assetId);
+            if (searchResult) {
+              const labelStr = Array.isArray(searchResult.label) ? searchResult.label[0] : searchResult.label;
+              const title = labelStr || assetId;
+              const composition = await storage.createComposition({
+                ytAssetId: assetId,
+                title: title,
+                iswc: null,
+                hfaCode: null,
+                writers: null,
+                mechanicalRights: 0,
+                performanceRights: 0,
+                synchronizationRights: 0,
+                ownershipStatus: 'insufficient',
+              });
+              savedAssets.push({ id: composition.id, title, ytAssetId: assetId, type: searchResult.type });
+            }
+          }
+          continue;
+        }
         
         const detailsData = await detailsResponse.json();
         const assets = detailsData.items || [];
         
         for (const asset of assets) {
-          // Extract title properly
+          // Get fallback from search results
+          const searchResult = searchResultMap.get(asset.id);
+          const searchLabel = searchResult?.label;
+          const searchLabelStr = Array.isArray(searchLabel) ? searchLabel[0] : searchLabel;
+          
+          // Extract title from metadata
           const metadata = asset.metadata || [];
           const musicMetadata = Array.isArray(metadata) ? metadata.find((m: any) => m.music) : null;
+          const webMetadata = Array.isArray(metadata) ? metadata.find((m: any) => m.web) : null;
           const music = musicMetadata?.music || {};
-          const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
-          const title = music.title || labelStr || asset.id;
+          const web = webMetadata?.web || {};
+          
+          const assetLabelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
+          const title = music.title || web.title || assetLabelStr || searchLabelStr || asset.id;
           
           // Create composition
           const composition = await storage.createComposition({
@@ -967,6 +1011,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             title: composition.title,
             ytAssetId: asset.id,
             type: asset.type,
+            hasMetadata: !!musicMetadata || !!webMetadata,
           });
         }
       }
@@ -976,7 +1021,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         deleted,
         synced: savedAssets.length,
         totalAssetsFound: allAssetIds.length,
-        assets: savedAssets.slice(0, 20),
+        errors: errors.length > 0 ? errors : undefined,
+        assets: savedAssets.slice(0, 30),
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
