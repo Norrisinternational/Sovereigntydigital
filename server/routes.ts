@@ -886,12 +886,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       diagnostics.contentOwner = contentOwner.displayName;
 
       // Step 2: Delete all compositions that have ytAssetId (synced from YouTube)
+      // First delete associated alerts using SQL to avoid foreign key constraint
       diagnostics.step = 'deleteOld';
       const allCompositions = await storage.getCompositions();
       const ytCompositions = allCompositions.filter((c: any) => c.ytAssetId);
-      for (const comp of ytCompositions) {
-        await storage.deleteComposition(comp.id);
-        diagnostics.deleted++;
+      const ytCompIds = ytCompositions.map((c: any) => c.id);
+      
+      if (ytCompIds.length > 0) {
+        // Delete alerts for these compositions first
+        const { db } = await import('./db');
+        const { alerts, compositions } = await import('@shared/schema');
+        const { inArray } = await import('drizzle-orm');
+        
+        await db.delete(alerts).where(inArray(alerts.compositionId, ytCompIds));
+        await db.delete(compositions).where(inArray(compositions.id, ytCompIds));
+        diagnostics.deleted = ytCompIds.length;
       }
 
       // Step 3: Use the SAME fetchAllCMSAssets function that works in sync-debug
