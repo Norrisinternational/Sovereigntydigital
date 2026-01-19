@@ -184,55 +184,55 @@ export default function Dashboard() {
         <TabsContent value="platforms" className="mt-4">
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <Card>
+              <Card data-testid="card-youtube-stats">
                 <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">YouTube CMS</CardTitle>
-                  <Youtube className="h-4 w-4 text-red-500" />
+                  <Youtube className="h-4 w-4 text-destructive" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{platformStats?.youtube || 0}</div>
+                  <div className="text-2xl font-bold" data-testid="stat-youtube-count">{platformStats?.youtube || 0}</div>
                   <p className="text-xs text-muted-foreground">Assets synced</p>
                 </CardContent>
               </Card>
               
-              <Card>
+              <Card data-testid="card-bmi-stats">
                 <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">BMI</CardTitle>
-                  <Building2 className="h-4 w-4 text-blue-500" />
+                  <Building2 className="h-4 w-4 text-primary" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{platformStats?.bmi?.verified || 0}</div>
+                  <div className="text-2xl font-bold" data-testid="stat-bmi-verified">{platformStats?.bmi?.verified || 0}</div>
                   <p className="text-xs text-muted-foreground">Verified works</p>
                   <div className="mt-2">
-                    <Progress value={platformStats?.total ? ((platformStats?.bmi?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" />
+                    <Progress value={platformStats?.total ? ((platformStats?.bmi?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" data-testid="progress-bmi" />
                   </div>
                 </CardContent>
               </Card>
               
-              <Card>
+              <Card data-testid="card-ascap-stats">
                 <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">ASCAP</CardTitle>
-                  <FileCheck className="h-4 w-4 text-green-500" />
+                  <FileCheck className="h-4 w-4 text-primary" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{platformStats?.ascap?.verified || 0}</div>
+                  <div className="text-2xl font-bold" data-testid="stat-ascap-verified">{platformStats?.ascap?.verified || 0}</div>
                   <p className="text-xs text-muted-foreground">Verified works</p>
                   <div className="mt-2">
-                    <Progress value={platformStats?.total ? ((platformStats?.ascap?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" />
+                    <Progress value={platformStats?.total ? ((platformStats?.ascap?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" data-testid="progress-ascap" />
                   </div>
                 </CardContent>
               </Card>
               
-              <Card>
+              <Card data-testid="card-mlc-stats">
                 <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">MLC</CardTitle>
-                  <Database className="h-4 w-4 text-purple-500" />
+                  <Database className="h-4 w-4 text-primary" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{platformStats?.mlc?.verified || 0}</div>
+                  <div className="text-2xl font-bold" data-testid="stat-mlc-verified">{platformStats?.mlc?.verified || 0}</div>
                   <p className="text-xs text-muted-foreground">Verified works</p>
                   <div className="mt-2">
-                    <Progress value={platformStats?.total ? ((platformStats?.mlc?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" />
+                    <Progress value={platformStats?.total ? ((platformStats?.mlc?.verified || 0) / platformStats.total) * 100 : 0} className="h-2" data-testid="progress-mlc" />
                   </div>
                 </CardContent>
               </Card>
@@ -245,69 +245,69 @@ export default function Dashboard() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between" data-testid="platform-row-youtube">
                       <div className="flex items-center gap-2">
-                        <Youtube className="h-4 w-4 text-red-500" />
+                        <Youtube className="h-4 w-4 text-destructive" />
                         <span className="text-sm font-medium">YouTube CMS</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="secondary">{platformStats?.youtube || 0} assets</Badge>
+                        <Badge variant="secondary" data-testid="badge-youtube-assets">{platformStats?.youtube || 0} assets</Badge>
                       </div>
                     </div>
                     
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between" data-testid="platform-row-bmi">
                       <div className="flex items-center gap-2">
-                        <Building2 className="h-4 w-4 text-blue-500" />
+                        <Building2 className="h-4 w-4 text-primary" />
                         <span className="text-sm font-medium">BMI</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="default" className="bg-green-500">{platformStats?.bmi?.verified || 0}</Badge>
+                        <Badge variant="default" data-testid="badge-bmi-verified">{platformStats?.bmi?.verified || 0}</Badge>
                         {(platformStats?.bmi?.conflict || 0) > 0 && (
-                          <Badge variant="destructive">{platformStats?.bmi?.conflict} conflicts</Badge>
+                          <Badge variant="destructive" data-testid="badge-bmi-conflict">{platformStats?.bmi?.conflict} conflicts</Badge>
                         )}
-                        <Badge variant="outline">{platformStats?.bmi?.pending || 0} pending</Badge>
+                        <Badge variant="outline" data-testid="badge-bmi-pending">{platformStats?.bmi?.pending || 0} pending</Badge>
                       </div>
                     </div>
                     
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between" data-testid="platform-row-ascap">
                       <div className="flex items-center gap-2">
-                        <FileCheck className="h-4 w-4 text-green-500" />
+                        <FileCheck className="h-4 w-4 text-primary" />
                         <span className="text-sm font-medium">ASCAP</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="default" className="bg-green-500">{platformStats?.ascap?.verified || 0}</Badge>
+                        <Badge variant="default" data-testid="badge-ascap-verified">{platformStats?.ascap?.verified || 0}</Badge>
                         {(platformStats?.ascap?.conflict || 0) > 0 && (
-                          <Badge variant="destructive">{platformStats?.ascap?.conflict} conflicts</Badge>
+                          <Badge variant="destructive" data-testid="badge-ascap-conflict">{platformStats?.ascap?.conflict} conflicts</Badge>
                         )}
-                        <Badge variant="outline">{platformStats?.ascap?.pending || 0} pending</Badge>
+                        <Badge variant="outline" data-testid="badge-ascap-pending">{platformStats?.ascap?.pending || 0} pending</Badge>
                       </div>
                     </div>
                     
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between" data-testid="platform-row-songview">
                       <div className="flex items-center gap-2">
-                        <Building2 className="h-4 w-4 text-orange-500" />
+                        <Building2 className="h-4 w-4 text-muted-foreground" />
                         <span className="text-sm font-medium">Songview</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="default" className="bg-green-500">{platformStats?.songview?.verified || 0}</Badge>
+                        <Badge variant="default" data-testid="badge-songview-verified">{platformStats?.songview?.verified || 0}</Badge>
                         {(platformStats?.songview?.conflict || 0) > 0 && (
-                          <Badge variant="destructive">{platformStats?.songview?.conflict} conflicts</Badge>
+                          <Badge variant="destructive" data-testid="badge-songview-conflict">{platformStats?.songview?.conflict} conflicts</Badge>
                         )}
-                        <Badge variant="outline">{platformStats?.songview?.pending || 0} pending</Badge>
+                        <Badge variant="outline" data-testid="badge-songview-pending">{platformStats?.songview?.pending || 0} pending</Badge>
                       </div>
                     </div>
                     
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between" data-testid="platform-row-mlc">
                       <div className="flex items-center gap-2">
-                        <Database className="h-4 w-4 text-purple-500" />
+                        <Database className="h-4 w-4 text-primary" />
                         <span className="text-sm font-medium">MLC</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="default" className="bg-green-500">{platformStats?.mlc?.verified || 0}</Badge>
+                        <Badge variant="default" data-testid="badge-mlc-verified">{platformStats?.mlc?.verified || 0}</Badge>
                         {(platformStats?.mlc?.conflict || 0) > 0 && (
-                          <Badge variant="destructive">{platformStats?.mlc?.conflict} conflicts</Badge>
+                          <Badge variant="destructive" data-testid="badge-mlc-conflict">{platformStats?.mlc?.conflict} conflicts</Badge>
                         )}
-                        <Badge variant="outline">{platformStats?.mlc?.pending || 0} pending</Badge>
+                        <Badge variant="outline" data-testid="badge-mlc-pending">{platformStats?.mlc?.pending || 0} pending</Badge>
                       </div>
                     </div>
                   </div>

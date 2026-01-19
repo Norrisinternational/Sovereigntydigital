@@ -439,36 +439,61 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { source, data } = req.body;
       
-      if (!source || !['bmi', 'ascap', 'songview', 'mlc'].includes(source.toLowerCase())) {
+      // Validate source
+      const validSources = ['bmi', 'ascap', 'songview', 'mlc'] as const;
+      if (!source || typeof source !== 'string' || !validSources.includes(source.toLowerCase() as any)) {
         return res.status(400).json({ error: 'Invalid source. Must be: bmi, ascap, songview, or mlc' });
       }
       
+      // Validate data array
       if (!Array.isArray(data) || data.length === 0) {
         return res.status(400).json({ error: 'Data must be a non-empty array of rows' });
       }
       
+      if (data.length > 5000) {
+        return res.status(400).json({ error: 'Maximum 5000 rows per import' });
+      }
+      
       const normalizedSource = source.toLowerCase();
+      
+      // Pre-fetch all compositions once for efficient matching
+      const allCompositions = await storage.searchAndFilterCompositions(null, null);
+      
+      // Build lookup maps for O(1) matching
+      const titleMap = new Map<string, typeof allCompositions[0]>();
+      const iswcMap = new Map<string, typeof allCompositions[0]>();
+      
+      for (const comp of allCompositions) {
+        titleMap.set(comp.title.toLowerCase(), comp);
+        if (comp.iswc) {
+          iswcMap.set(comp.iswc.toLowerCase(), comp);
+        }
+      }
+      
       let matched = 0;
       let notFound = 0;
       const results: any[] = [];
       
       for (const row of data) {
-        const title = row.title || row.Title || row.TITLE || row.work_title || row.songTitle;
-        const iswc = row.iswc || row.ISWC || row.work_id;
-        const status = row.status || 'verified';
-        const notes = row.notes || row.Notes || '';
+        // Extract and normalize fields
+        const title = String(row.title || row.Title || row.TITLE || row.work_title || row.songTitle || '').trim();
+        const iswc = String(row.iswc || row.ISWC || row.work_id || '').trim();
+        const statusInput = String(row.status || 'verified').trim().toLowerCase();
+        const notes = String(row.notes || row.Notes || '').trim();
+        
+        // Validate status
+        const validStatuses = ['verified', 'conflict', 'not_found', 'pending'];
+        const status = validStatuses.includes(statusInput) ? statusInput : 'verified';
         
         if (!title && !iswc) {
           notFound++;
+          results.push({ title: title || '(no title)', status: 'skipped', reason: 'No title or ISWC' });
           continue;
         }
         
-        // Try to find matching composition by title or ISWC
-        const allCompositions = await storage.searchAndFilterCompositions(title || null, null);
-        let matchedComposition = allCompositions.find(c => 
-          (title && c.title.toLowerCase() === title.toLowerCase()) ||
-          (iswc && c.iswc === iswc)
-        );
+        // Look up composition using pre-built maps
+        let matchedComposition = (iswc && iswcMap.get(iswc.toLowerCase())) || 
+                                 (title && titleMap.get(title.toLowerCase()));
         
         if (matchedComposition) {
           // Update verification status based on source
