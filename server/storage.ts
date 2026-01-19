@@ -15,6 +15,8 @@ export interface IStorage {
   updateComposition(id: string, composition: Partial<InsertComposition>): Promise<Composition | undefined>;
   updateBMIVerification(id: string, status: string, notes?: string): Promise<Composition | undefined>;
   updateMLCVerification(id: string, status: string, notes?: string): Promise<Composition | undefined>;
+  updateASCAPVerification(id: string, status: string, notes?: string): Promise<Composition | undefined>;
+  updateSongviewVerification(id: string, status: string, notes?: string): Promise<Composition | undefined>;
   deleteComposition(id: string): Promise<boolean>;
   searchCompositions(query: string): Promise<Composition[]>;
   filterCompositionsByStatus(status: string): Promise<Composition[]>;
@@ -102,6 +104,30 @@ export class PostgresStorage implements IStorage {
         mlcStatus: status,
         mlcVerifiedAt: new Date(),
         mlcNotes: notes || null,
+      })
+      .where(eq(compositions.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async updateASCAPVerification(id: string, status: string, notes?: string): Promise<Composition | undefined> {
+    const result = await db.update(compositions)
+      .set({
+        ascapStatus: status,
+        ascapVerifiedAt: new Date(),
+        ascapNotes: notes || null,
+      })
+      .where(eq(compositions.id, id))
+      .returning();
+    return result[0];
+  }
+
+  async updateSongviewVerification(id: string, status: string, notes?: string): Promise<Composition | undefined> {
+    const result = await db.update(compositions)
+      .set({
+        songviewStatus: status,
+        songviewVerifiedAt: new Date(),
+        songviewNotes: notes || null,
       })
       .where(eq(compositions.id, id))
       .returning();
