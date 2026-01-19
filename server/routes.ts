@@ -862,6 +862,127 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Clean sync - deletes old YouTube-synced compositions and re-syncs fresh
+  app.get("/api/youtube/clean-sync", async (req, res) => {
+    try {
+      const contentOwner = await getContentOwner();
+      if (!contentOwner) {
+        return res.json({ error: 'No content owner access' });
+      }
+
+      const accessToken = await storage.getSetting('google_access_token');
+      if (!accessToken) {
+        return res.json({ error: 'No access token' });
+      }
+
+      // Step 1: Delete all compositions that have ytAssetId (synced from YouTube)
+      const allCompositions = await storage.getCompositions();
+      const ytCompositions = allCompositions.filter((c: any) => c.ytAssetId);
+      let deleted = 0;
+      for (const comp of ytCompositions) {
+        await storage.deleteComposition(comp.id);
+        deleted++;
+      }
+
+      // Step 2: Fetch all assets from CMS using assetSearch with pagination
+      const allAssetIds: string[] = [];
+      let pageToken: string | undefined;
+      
+      do {
+        const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+        searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+        searchUrl.searchParams.append('pageSize', '50');
+        if (pageToken) {
+          searchUrl.searchParams.append('pageToken', pageToken);
+        }
+        
+        const searchResponse = await fetch(searchUrl.toString(), {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Accept': 'application/json',
+          },
+        });
+        
+        if (!searchResponse.ok) break;
+        
+        const searchData = await searchResponse.json();
+        const items = searchData.items || [];
+        
+        for (const item of items) {
+          const type = (item.type || '').toLowerCase();
+          if (['sound_recording', 'composition', 'music_video'].includes(type)) {
+            allAssetIds.push(item.id);
+          }
+        }
+        
+        pageToken = searchData.nextPageToken;
+      } while (pageToken && allAssetIds.length < 200);
+
+      // Step 3: Fetch details for all assets in batches of 50
+      const savedAssets: any[] = [];
+      
+      for (let i = 0; i < allAssetIds.length; i += 50) {
+        const batchIds = allAssetIds.slice(i, i + 50);
+        
+        const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+        detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+        detailsUrl.searchParams.append('id', batchIds.join(','));
+        detailsUrl.searchParams.append('fetchMetadata', 'effective');
+        
+        const detailsResponse = await fetch(detailsUrl.toString(), {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Accept': 'application/json',
+          },
+        });
+        
+        if (!detailsResponse.ok) continue;
+        
+        const detailsData = await detailsResponse.json();
+        const assets = detailsData.items || [];
+        
+        for (const asset of assets) {
+          // Extract title properly
+          const metadata = asset.metadata || [];
+          const musicMetadata = Array.isArray(metadata) ? metadata.find((m: any) => m.music) : null;
+          const music = musicMetadata?.music || {};
+          const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
+          const title = music.title || labelStr || asset.id;
+          
+          // Create composition
+          const composition = await storage.createComposition({
+            ytAssetId: asset.id,
+            title: title,
+            iswc: music.iswc || null,
+            hfaCode: music.hfaCode || null,
+            writers: music.writer ? [music.writer] : (music.composer ? [music.composer] : null),
+            mechanicalRights: 0,
+            performanceRights: 0,
+            synchronizationRights: 0,
+            ownershipStatus: 'insufficient',
+          });
+          
+          savedAssets.push({
+            id: composition.id,
+            title: composition.title,
+            ytAssetId: asset.id,
+            type: asset.type,
+          });
+        }
+      }
+
+      res.json({
+        success: true,
+        deleted,
+        synced: savedAssets.length,
+        totalAssetsFound: allAssetIds.length,
+        assets: savedAssets.slice(0, 20),
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Debug sync endpoint - runs sync and returns detailed diagnostics
   app.get("/api/youtube/sync-debug", async (req, res) => {
     const diagnostics: any = {
