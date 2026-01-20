@@ -86,6 +86,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // YouTube CMS Search endpoint - search assets with filters
   // Supports searching your own assets (MINE) or all assets across YouTube CMS (NONE)
+  // Direct asset ownership lookup by asset ID (without requiring composition to exist)
+  app.get("/api/youtube/asset-ownership/:assetId", async (req, res) => {
+    try {
+      const { assetId } = req.params;
+      
+      if (!assetId) {
+        return res.status(400).json({ error: 'Asset ID is required' });
+      }
+      
+      // Check if this looks like a valid CMS Asset ID (typically starts with 'A' and is numeric after)
+      const isValidAssetIdFormat = /^A\d+$/.test(assetId);
+      if (!isValidAssetIdFormat) {
+        return res.json({ 
+          found: false, 
+          message: `Invalid asset ID format. YouTube CMS Asset IDs start with 'A' followed by numbers (e.g., A717476652558343). The current ID "${assetId}" appears to be a video ID, not an asset ID.`,
+          invalidFormat: true,
+        });
+      }
+
+      const ownershipDetails = await getAssetOwnershipDetails(assetId);
+      
+      if (!ownershipDetails) {
+        return res.json({ 
+          found: false, 
+          message: 'Could not fetch ownership data from YouTube CMS. Please check YouTube authorization in Settings.' 
+        });
+      }
+
+      res.json({
+        found: true,
+        assetId: ownershipDetails.assetId,
+        title: ownershipDetails.title,
+        type: ownershipDetails.type,
+        ownership: ownershipDetails.ownership,
+        allTerritories: ownershipDetails.allTerritories,
+        allOwners: ownershipDetails.allOwners,
+      });
+    } catch (error: any) {
+      console.error('Error fetching YouTube asset ownership:', error.message);
+      res.status(500).json({ error: 'Failed to fetch ownership data' });
+    }
+  });
+
   app.get("/api/youtube/search", async (req, res) => {
     try {
       const { query, type, isrc, iswc, artist, ownership, pageSize } = req.query;

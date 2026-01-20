@@ -44,7 +44,14 @@ interface YouTubeOwnershipData {
   allTerritories?: string[];
   allOwners?: string[];
   message?: string;
+  invalidFormat?: boolean;
 }
+
+// Check if asset ID is a valid CMS Asset ID format (starts with 'A' followed by numbers)
+const isValidCmsAssetId = (id: string | null | undefined): boolean => {
+  if (!id) return false;
+  return /^A\d+$/.test(id);
+};
 
 const TERRITORY_NAMES: Record<string, string> = {
   'US': 'United States',
@@ -154,9 +161,15 @@ export default function SongDetail() {
     staleTime: 5 * 60 * 1000,
   });
 
+  // Use direct asset ownership endpoint if we have a valid CMS asset ID
+  const ytAssetId = composition?.ytAssetId;
+  const hasValidAssetId = isValidCmsAssetId(ytAssetId);
+  
   const { data: ytOwnership, isLoading: ytOwnershipLoading, error: ytOwnershipError } = useQuery<YouTubeOwnershipData>({
-    queryKey: ['/api/compositions', songId, 'youtube-ownership'],
-    enabled: !!songId,
+    queryKey: hasValidAssetId 
+      ? [`/api/youtube/asset-ownership/${ytAssetId}`]
+      : ['/api/compositions', songId, 'youtube-ownership'],
+    enabled: !!composition && !!ytAssetId,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -463,9 +476,15 @@ export default function SongDetail() {
                   <p className="text-muted-foreground">
                     {ytOwnership?.message || 'No performance ownership data available'}
                   </p>
-                  <p className="text-xs text-muted-foreground mt-2">
-                    Connect to YouTube in Settings to view global performance registrations
-                  </p>
+                  {ytOwnership?.invalidFormat ? (
+                    <p className="text-xs text-muted-foreground mt-2">
+                      This song was synced using a video ID. Import it from YouTube CMS Search to get proper ownership data.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground mt-2">
+                      Connect to YouTube in Settings to view global performance registrations
+                    </p>
+                  )}
                 </div>
               )}
             </CardContent>
@@ -514,9 +533,15 @@ export default function SongDetail() {
                   <p className="text-muted-foreground">
                     {ytOwnership?.message || 'No synchronization ownership data available'}
                   </p>
-                  <p className="text-xs text-muted-foreground mt-2">
-                    Connect to YouTube in Settings to view sync ownership by territory
-                  </p>
+                  {ytOwnership?.invalidFormat ? (
+                    <p className="text-xs text-muted-foreground mt-2">
+                      This song was synced using a video ID. Import it from YouTube CMS Search to get proper ownership data.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground mt-2">
+                      Connect to YouTube in Settings to view sync ownership by territory
+                    </p>
+                  )}
                 </div>
               )}
             </CardContent>
