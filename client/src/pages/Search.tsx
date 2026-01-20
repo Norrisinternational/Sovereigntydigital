@@ -50,6 +50,8 @@ export default function Search() {
   const [assetType, setAssetType] = useState("all");
   const [isrcFilter, setIsrcFilter] = useState("");
   const [iswcFilter, setIswcFilter] = useState("");
+  const [artistFilter, setArtistFilter] = useState("");
+  const [ownershipFilter, setOwnershipFilter] = useState("MINE"); // MINE = my assets, NONE = all assets
   const [hasSearched, setHasSearched] = useState(false);
 
   const buildSearchParams = () => {
@@ -58,11 +60,13 @@ export default function Search() {
     if (assetType && assetType !== "all") params.append("type", assetType);
     if (isrcFilter) params.append("isrc", isrcFilter);
     if (iswcFilter) params.append("iswc", iswcFilter);
+    if (artistFilter) params.append("artist", artistFilter);
+    if (ownershipFilter) params.append("ownership", ownershipFilter);
     return params.toString();
   };
 
   const { data: searchResults, isLoading, refetch } = useQuery<SearchResponse>({
-    queryKey: ['/api/youtube/search', searchQuery, assetType, isrcFilter, iswcFilter],
+    queryKey: ['/api/youtube/search', searchQuery, assetType, isrcFilter, iswcFilter, artistFilter, ownershipFilter],
     queryFn: async () => {
       const params = buildSearchParams();
       const res = await fetch(`/api/youtube/search?${params}`);
@@ -156,7 +160,7 @@ export default function Search() {
       <div>
         <h1 className="text-3xl font-bold">YouTube CMS Search</h1>
         <p className="text-muted-foreground mt-1">
-          Search your YouTube Content Manager for songs and assets
+          Search assets across the YouTube Content Manager
         </p>
       </div>
 
@@ -169,15 +173,17 @@ export default function Search() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="lg:col-span-2">
-              <label className="text-sm font-medium mb-2 block">Title, Artist, or Writer</label>
-              <Input
-                placeholder="Search by title, artist, or writer..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyPress={handleKeyPress}
-                data-testid="input-search-query"
-              />
+            <div>
+              <label className="text-sm font-medium mb-2 block">Assets to Show</label>
+              <Select value={ownershipFilter} onValueChange={setOwnershipFilter}>
+                <SelectTrigger data-testid="select-ownership">
+                  <SelectValue placeholder="My assets" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="MINE">My assets</SelectItem>
+                  <SelectItem value="NONE">All assets</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             
             <div>
@@ -195,6 +201,30 @@ export default function Search() {
               </Select>
             </div>
             
+            <div className="lg:col-span-2">
+              <label className="text-sm font-medium mb-2 block">Search (title, artist, ID)</label>
+              <Input
+                placeholder="Search by title, artist, or custom ID..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyPress={handleKeyPress}
+                data-testid="input-search-query"
+              />
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="text-sm font-medium mb-2 block">Artist Name</label>
+              <Input
+                placeholder="Filter by artist..."
+                value={artistFilter}
+                onChange={(e) => setArtistFilter(e.target.value)}
+                onKeyPress={handleKeyPress}
+                data-testid="input-artist"
+              />
+            </div>
+            
             <div>
               <label className="text-sm font-medium mb-2 block">ISRC</label>
               <Input
@@ -205,9 +235,7 @@ export default function Search() {
                 data-testid="input-isrc"
               />
             </div>
-          </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            
             <div>
               <label className="text-sm font-medium mb-2 block">ISWC</label>
               <Input
@@ -248,9 +276,11 @@ export default function Search() {
                 </div>
               )}
             </div>
-            {searchQuery && searchResults && (
+            {searchResults && (
               <p className="text-xs text-muted-foreground mt-1">
-                Searched up to 500 assets from your CMS. Use ISRC or ISWC filters for precise matching across larger catalogs.
+                {ownershipFilter === 'NONE' 
+                  ? 'Searching all assets across YouTube CMS. Use ISRC or ISWC for exact matches.'
+                  : 'Searching your assets. Switch to "All assets" to find other publishers\' songs.'}
               </p>
             )}
           </CardHeader>

@@ -49,8 +49,13 @@ Preferred communication style: Simple, everyday language.
 - `/api/compositions` - CRUD operations for song compositions
 - `/api/compositions/:id/claimers` - Ownership claimer management
 - `/api/youtube/sync` - YouTube data synchronization endpoint
-- `/api/youtube/search` - Search YouTube CMS assets with filters (query, type, ISRC, ISWC)
-- `/api/youtube/import-asset` - Import single asset from CMS search into local catalog
+- `/api/youtube/search` - Search YouTube CMS assets with filters:
+  - `query` - Text search across title, artist, customId (uses YouTube API's native `q` parameter)
+  - `type` - Asset type filter (SOUND_RECORDING, COMPOSITION, MUSIC_VIDEO)
+  - `isrc` / `iswc` - Identifier-based search via metadataSearchFields
+  - `artist` - Artist name filter via metadataSearchFields
+  - `ownership` - MINE (your assets only) or NONE (search all YouTube CMS assets)
+- `/api/youtube/import-asset` - Import single asset from CMS search into local catalog (Zod validated)
 - `/api/import/csv` - Bulk import verification data from BMI/ASCAP/Songview/MLC CSV exports
 - `/api/stats/platforms` - Cross-platform verification statistics
 

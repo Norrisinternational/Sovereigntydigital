@@ -557,17 +557,21 @@ export interface CMSSearchResult extends CMSAsset {
 }
 
 export interface CMSSearchParams {
-  query?: string; // Search by title
-  type?: string; // Filter by asset type
+  query?: string; // Search by title/artist/customId (uses native q parameter)
+  type?: string; // Filter by asset type (SOUND_RECORDING, COMPOSITION, MUSIC_VIDEO, etc.)
   isrc?: string; // Search by ISRC
   iswc?: string; // Search by ISWC
+  artist?: string; // Search by artist name using metadataSearchFields
+  ownershipRestriction?: 'MINE' | 'NONE'; // MINE = my assets, NONE = all assets
   page?: number;
   pageSize?: number;
 }
 
 // Search CMS assets with filtering and mark which are in local catalog
-// When a query is provided, fetches up to maxPages of assets to search through
-// Otherwise returns first page of results for browsing
+// Uses YouTube Partner API's native search capabilities including:
+// - q parameter for text search across title, artist, customId, etc.
+// - ownershipRestriction for searching all assets or just your own
+// - metadataSearchFields for ISRC, ISWC, and artist filters
 export async function searchCMSAssets(
   params: CMSSearchParams,
   localAssetIds: Set<string> // Set of ytAssetId values already in catalog
@@ -580,160 +584,137 @@ export async function searchCMSAssets(
     }
 
     const accessToken = await getYouTubePartnerAccessToken();
-    const pageSize = 50; // API page size
-    const maxResultsToReturn = params.pageSize || 50;
-    const hasTextQuery = !!params.query;
+    const pageSize = params.pageSize || 50;
     
-    // If searching by text, we need to fetch more pages and filter server-side
-    // The Partner API doesn't support title/artist search natively
-    const maxPagesToFetch = hasTextQuery ? 10 : 1; // Fetch up to 500 assets when searching by text
+    // Build the search URL with YouTube Partner API's native parameters
+    const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+    searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+    searchUrl.searchParams.append('pageSize', String(pageSize));
     
-    const allDetailedAssets: CMSSearchResult[] = [];
-    let pageToken: string | undefined = undefined;
-    let totalFetched = 0;
-    let pagesProcessed = 0;
+    // Ownership restriction: MINE (default) or NONE (all assets)
+    if (params.ownershipRestriction) {
+      searchUrl.searchParams.append('ownershipRestriction', params.ownershipRestriction);
+    }
     
-    do {
-      // Step 1: Search assets
-      const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
-      searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-      searchUrl.searchParams.append('pageSize', String(pageSize));
-      
-      if (pageToken) {
-        searchUrl.searchParams.append('pageToken', pageToken);
-      }
-      
-      // Add type filter if specified
-      if (params.type && params.type !== 'all') {
-        searchUrl.searchParams.append('type', params.type.toUpperCase());
-      }
-      
-      // Add ISRC/ISWC filters (API supports these directly)
-      if (params.isrc) {
-        searchUrl.searchParams.append('metadataSearchFields', `isrc:${params.isrc}`);
-      }
-      if (params.iswc) {
-        searchUrl.searchParams.append('metadataSearchFields', `iswc:${params.iswc}`);
-      }
+    // Use native q parameter for text search
+    // API searches across id, type, customId, actor, album, director, isrc, tmsId, etc.
+    if (params.query) {
+      searchUrl.searchParams.append('q', params.query);
+    }
+    
+    // Add type filter if specified (e.g., SOUND_RECORDING, COMPOSITION, MUSIC_VIDEO)
+    if (params.type && params.type !== 'all') {
+      searchUrl.searchParams.append('type', params.type.toUpperCase());
+    }
+    
+    // Build metadataSearchFields for specific field searches
+    const metadataFields: string[] = [];
+    if (params.isrc) {
+      metadataFields.push(`isrc:${params.isrc}`);
+    }
+    if (params.iswc) {
+      metadataFields.push(`iswc:${params.iswc}`);
+    }
+    if (params.artist) {
+      metadataFields.push(`artist:${params.artist}`);
+    }
+    if (metadataFields.length > 0) {
+      searchUrl.searchParams.append('metadataSearchFields', metadataFields.join(','));
+    }
 
-      const searchResponse = await fetch(searchUrl.toString(), {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Accept': 'application/json',
-        },
+    console.log('CMS Search URL:', searchUrl.toString().replace(accessToken, '[TOKEN]'));
+
+    // Step 1: Search assets
+    const searchResponse = await fetch(searchUrl.toString(), {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Accept': 'application/json',
+      },
+    });
+
+    if (!searchResponse.ok) {
+      const errorText = await searchResponse.text();
+      console.error('CMS search error:', searchResponse.status, errorText);
+      return { assets: [], total: 0 };
+    }
+
+    const searchData = await searchResponse.json();
+    const searchResults = searchData.items || [];
+    
+    if (searchResults.length === 0) {
+      console.log('CMS Search: No results found');
+      return { assets: [], total: 0, nextPageToken: searchData.nextPageToken };
+    }
+
+    // Get asset IDs for this page
+    const assetIds = searchResults.map((item: any) => item.id);
+    console.log(`CMS Search: Found ${assetIds.length} assets, fetching details...`);
+
+    // Step 2: Fetch full details with metadata and ownership
+    const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+    detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+    detailsUrl.searchParams.append('id', assetIds.join(','));
+    detailsUrl.searchParams.append('fetchMetadata', 'effective');
+    detailsUrl.searchParams.append('fetchOwnership', 'effective');
+
+    const detailsResponse = await fetch(detailsUrl.toString(), {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Accept': 'application/json',
+      },
+    });
+
+    if (!detailsResponse.ok) {
+      const errorText = await detailsResponse.text();
+      console.error('Asset details error:', detailsResponse.status, errorText);
+      return { assets: [], total: 0 };
+    }
+
+    const detailsData = await detailsResponse.json();
+    const detailedAssets = detailsData.items || [];
+    
+    // Step 3: Transform results and mark which are in local catalog
+    const results: CMSSearchResult[] = [];
+    
+    for (const asset of detailedAssets) {
+      const extractedAsset = extractAssetMetadata(asset);
+      
+      // Check if in local catalog
+      const inCatalog = localAssetIds.has(asset.id);
+      
+      // Extract ownership info from API response
+      let ownership: CMSSearchResult['ownership'];
+      if (asset.ownership) {
+        const ownershipData = asset.ownership.general || asset.ownership;
+        if (Array.isArray(ownershipData)) {
+          const firstOwnership = ownershipData[0];
+          ownership = {
+            territories: firstOwnership?.territories,
+            owner: firstOwnership?.owner,
+            ratio: firstOwnership?.ratio,
+          };
+        } else if (ownershipData.owner) {
+          ownership = {
+            territories: ownershipData.territories,
+            owner: ownershipData.owner,
+            ratio: ownershipData.ratio,
+          };
+        }
+      }
+      
+      results.push({
+        ...extractedAsset,
+        inCatalog,
+        ownership,
       });
+    }
 
-      if (!searchResponse.ok) {
-        const errorText = await searchResponse.text();
-        console.error('CMS search error:', searchResponse.status, errorText);
-        break;
-      }
-
-      const searchData = await searchResponse.json();
-      const searchResults = searchData.items || [];
-      
-      if (searchResults.length === 0) {
-        pageToken = searchData.nextPageToken;
-        pagesProcessed++;
-        continue;
-      }
-
-      // Get asset IDs for this page
-      const assetIds = searchResults.map((item: any) => item.id);
-
-      // Step 2: Fetch full details with metadata and ownership
-      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
-      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-      detailsUrl.searchParams.append('id', assetIds.join(','));
-      detailsUrl.searchParams.append('fetchMetadata', 'effective');
-      detailsUrl.searchParams.append('fetchOwnership', 'effective');
-
-      const detailsResponse = await fetch(detailsUrl.toString(), {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Accept': 'application/json',
-        },
-      });
-
-      if (!detailsResponse.ok) {
-        const errorText = await detailsResponse.text();
-        console.error('Asset details error:', detailsResponse.status, errorText);
-        pageToken = searchData.nextPageToken;
-        pagesProcessed++;
-        continue;
-      }
-
-      const detailsData = await detailsResponse.json();
-      const detailedAssets = detailsData.items || [];
-      totalFetched += detailedAssets.length;
-      
-      // Step 3: Transform and filter results
-      for (const asset of detailedAssets) {
-        const extractedAsset = extractAssetMetadata(asset);
-        
-        // Apply text search filter server-side
-        if (params.query) {
-          const queryLower = params.query.toLowerCase();
-          const titleMatch = extractedAsset.title.toLowerCase().includes(queryLower);
-          const artistMatch = extractedAsset.artists?.some(a => a.toLowerCase().includes(queryLower));
-          const writerMatch = extractedAsset.writers?.some(w => w.toLowerCase().includes(queryLower));
-          
-          if (!titleMatch && !artistMatch && !writerMatch) {
-            continue; // Skip non-matching results
-          }
-        }
-        
-        // Check if in local catalog
-        const inCatalog = localAssetIds.has(asset.id);
-        
-        // Extract ownership info from API response
-        let ownership: CMSSearchResult['ownership'];
-        if (asset.ownership) {
-          const ownershipData = asset.ownership.general || asset.ownership;
-          if (Array.isArray(ownershipData)) {
-            const firstOwnership = ownershipData[0];
-            ownership = {
-              territories: firstOwnership?.territories,
-              owner: firstOwnership?.owner,
-              ratio: firstOwnership?.ratio,
-            };
-          } else if (ownershipData.owner) {
-            ownership = {
-              territories: ownershipData.territories,
-              owner: ownershipData.owner,
-              ratio: ownershipData.ratio,
-            };
-          }
-        }
-        
-        allDetailedAssets.push({
-          ...extractedAsset,
-          inCatalog,
-          ownership,
-        });
-        
-        // Stop collecting if we have enough for text search
-        if (hasTextQuery && allDetailedAssets.length >= maxResultsToReturn) {
-          break;
-        }
-      }
-      
-      pageToken = searchData.nextPageToken;
-      pagesProcessed++;
-      
-      // Stop if we have enough results for text search
-      if (hasTextQuery && allDetailedAssets.length >= maxResultsToReturn) {
-        break;
-      }
-      
-    } while (pageToken && pagesProcessed < maxPagesToFetch);
-
-    console.log(`CMS Search: Fetched ${totalFetched} assets across ${pagesProcessed} pages, returned ${allDetailedAssets.length} matching results`);
+    console.log(`CMS Search: Returning ${results.length} results`);
 
     return {
-      assets: allDetailedAssets.slice(0, maxResultsToReturn),
-      total: allDetailedAssets.length,
-      nextPageToken: pageToken, // Return for potential future pagination
+      assets: results,
+      total: searchData.pageInfo?.totalResults || results.length,
+      nextPageToken: searchData.nextPageToken,
     };
   } catch (error: any) {
     console.error('Error searching CMS assets:', error.message);

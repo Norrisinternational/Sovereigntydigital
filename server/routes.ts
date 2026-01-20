@@ -85,9 +85,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // YouTube CMS Search endpoint - search assets with filters
+  // Supports searching your own assets (MINE) or all assets across YouTube CMS (NONE)
   app.get("/api/youtube/search", async (req, res) => {
     try {
-      const { query, type, isrc, iswc, pageSize } = req.query;
+      const { query, type, isrc, iswc, artist, ownership, pageSize } = req.query;
       
       // Get all local compositions to determine which assets are already in catalog
       const compositions = await storage.searchAndFilterCompositions(null, null);
@@ -105,12 +106,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       });
       
+      // Validate ownership restriction
+      const ownershipRestriction: 'MINE' | 'NONE' | undefined = 
+        ownership === 'NONE' ? 'NONE' : 
+        ownership === 'MINE' ? 'MINE' : undefined;
+      
       const searchParams = {
         query: query && typeof query === 'string' ? query : undefined,
         type: type && typeof type === 'string' ? type : undefined,
         isrc: isrc && typeof isrc === 'string' ? isrc : undefined,
         iswc: iswc && typeof iswc === 'string' ? iswc : undefined,
-        pageSize: pageSize ? parseInt(String(pageSize), 10) : 50,
+        artist: artist && typeof artist === 'string' ? artist : undefined,
+        ownershipRestriction,
+        pageSize: pageSize ? parseInt(String(pageSize), 10) : 50, // API max is 50 per page
       };
       
       const results = await searchCMSAssets(searchParams, localAssetIds);
