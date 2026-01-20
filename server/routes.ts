@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema } from "@shared/schema";
-import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, type CMSAsset, type CMSSearchResult } from "./youtube";
+import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
@@ -614,6 +614,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Error fetching MLC data for composition:', error.message);
       res.status(500).json({ error: 'Failed to fetch MLC data' });
+    }
+  });
+
+  // Get detailed ownership data from YouTube CMS by territory (mirrors CMS ownership view)
+  app.get("/api/compositions/:id/youtube-ownership", async (req, res) => {
+    try {
+      const composition = await storage.getComposition(req.params.id);
+      
+      if (!composition) {
+        return res.status(404).json({ error: 'Composition not found' });
+      }
+
+      if (!composition.ytAssetId) {
+        return res.json({ 
+          found: false, 
+          message: 'No YouTube Asset ID linked to this composition' 
+        });
+      }
+
+      const ownershipDetails = await getAssetOwnershipDetails(composition.ytAssetId);
+      
+      if (!ownershipDetails) {
+        return res.json({ 
+          found: false, 
+          message: 'Could not fetch ownership data from YouTube CMS' 
+        });
+      }
+
+      res.json({
+        found: true,
+        assetId: ownershipDetails.assetId,
+        title: ownershipDetails.title,
+        type: ownershipDetails.type,
+        ownership: ownershipDetails.ownership,
+        allTerritories: ownershipDetails.allTerritories,
+        allOwners: ownershipDetails.allOwners,
+      });
+    } catch (error: any) {
+      console.error('Error fetching YouTube ownership:', error.message);
+      res.status(500).json({ error: 'Failed to fetch ownership data' });
     }
   });
 

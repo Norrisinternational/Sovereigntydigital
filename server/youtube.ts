@@ -721,3 +721,148 @@ export async function searchCMSAssets(
     return { assets: [], total: 0 };
   }
 }
+
+// Interface for territory-based ownership data (mirrors YouTube CMS ownership view)
+export interface TerritoryOwnership {
+  territory: string; // Country code (US, GB, IN, etc.)
+  owners: {
+    name: string;
+    ratio: number; // Percentage (0-100)
+  }[];
+}
+
+export interface AssetOwnershipByType {
+  general?: TerritoryOwnership[];
+  synchronization?: TerritoryOwnership[];
+  performance?: TerritoryOwnership[];
+  mechanical?: TerritoryOwnership[];
+}
+
+export interface DetailedAssetOwnership {
+  assetId: string;
+  title?: string;
+  type?: string;
+  ownership: AssetOwnershipByType;
+  allTerritories: string[]; // List of all territories with ownership claims
+  allOwners: string[]; // List of all unique owner names
+}
+
+// Fetch detailed ownership data for an asset by territory (like YouTube CMS ownership view)
+export async function getAssetOwnershipDetails(assetId: string): Promise<DetailedAssetOwnership | null> {
+  try {
+    const contentOwner = await getContentOwner();
+    if (!contentOwner) {
+      console.log('No Content Manager access');
+      return null;
+    }
+
+    const accessToken = await getYouTubePartnerAccessToken();
+    
+    // Fetch asset with full ownership details
+    const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+    url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+    url.searchParams.append('id', assetId);
+    url.searchParams.append('fetchMetadata', 'effective');
+    url.searchParams.append('fetchOwnership', 'effective');
+
+    console.log(`Fetching ownership details for asset: ${assetId}`);
+
+    const response = await fetch(url.toString(), {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Accept': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('Asset ownership fetch error:', response.status, errorText);
+      return null;
+    }
+
+    const data = await response.json();
+    const asset = data.items?.[0];
+    
+    if (!asset) {
+      console.log('Asset not found:', assetId);
+      return null;
+    }
+
+    // Log raw ownership structure for debugging
+    console.log('Asset ownership structure:', JSON.stringify(asset.ownership, null, 2).substring(0, 1000));
+
+    // Extract metadata
+    const metadata = asset.metadata?.music || asset.metadata || {};
+    const title = metadata.title || asset.id;
+    
+    // Process ownership data by type
+    const ownership: AssetOwnershipByType = {};
+    const allTerritories = new Set<string>();
+    const allOwners = new Set<string>();
+    
+    // Helper function to process ownership entries for a right type
+    // Handles both array format and single object format
+    const processOwnership = (ownershipData: any): TerritoryOwnership[] => {
+      // Normalize to array
+      const ownershipArray = Array.isArray(ownershipData) ? ownershipData : 
+                             ownershipData ? [ownershipData] : [];
+      
+      if (ownershipArray.length === 0) return [];
+      
+      // Group by territory
+      const territoryMap = new Map<string, { name: string; ratio: number }[]>();
+      
+      for (const entry of ownershipArray) {
+        const owner = entry.owner || 'Unknown';
+        const ratio = entry.ratio || 0;
+        const territories = entry.territories || [];
+        
+        allOwners.add(owner);
+        
+        for (const territory of territories) {
+          allTerritories.add(territory);
+          
+          if (!territoryMap.has(territory)) {
+            territoryMap.set(territory, []);
+          }
+          territoryMap.get(territory)!.push({ name: owner, ratio });
+        }
+      }
+      
+      // Convert to array sorted by territory
+      return Array.from(territoryMap.entries())
+        .map(([territory, owners]) => ({ territory, owners }))
+        .sort((a, b) => a.territory.localeCompare(b.territory));
+    };
+    
+    // Process each ownership type
+    if (asset.ownership) {
+      if (asset.ownership.general) {
+        ownership.general = processOwnership(asset.ownership.general);
+      }
+      if (asset.ownership.synchronization) {
+        ownership.synchronization = processOwnership(asset.ownership.synchronization);
+      }
+      if (asset.ownership.performance) {
+        ownership.performance = processOwnership(asset.ownership.performance);
+      }
+      if (asset.ownership.mechanical) {
+        ownership.mechanical = processOwnership(asset.ownership.mechanical);
+      }
+    }
+
+    console.log(`Asset ${assetId} ownership: ${allTerritories.size} territories, ${allOwners.size} owners`);
+
+    return {
+      assetId,
+      title,
+      type: asset.type,
+      ownership,
+      allTerritories: Array.from(allTerritories).sort(),
+      allOwners: Array.from(allOwners).sort(),
+    };
+  } catch (error: any) {
+    console.error('Error fetching asset ownership:', error.message);
+    return null;
+  }
+}

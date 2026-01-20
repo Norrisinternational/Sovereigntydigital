@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, ExternalLink, Loader2, CheckCircle2, AlertCircle, Building2, User } from "lucide-react";
+import { ArrowLeft, ExternalLink, Loader2, CheckCircle2, AlertCircle, Building2, User, Globe, Music } from "lucide-react";
 import { Link, useRoute } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import type { Composition, Claimer } from "@shared/schema";
@@ -25,6 +25,115 @@ interface MLCData {
   searchedWriters?: string[];
 }
 
+interface TerritoryOwnership {
+  territory: string;
+  owners: { name: string; ratio: number }[];
+}
+
+interface YouTubeOwnershipData {
+  found: boolean;
+  assetId?: string;
+  title?: string;
+  type?: string;
+  ownership?: {
+    general?: TerritoryOwnership[];
+    synchronization?: TerritoryOwnership[];
+    performance?: TerritoryOwnership[];
+    mechanical?: TerritoryOwnership[];
+  };
+  allTerritories?: string[];
+  allOwners?: string[];
+  message?: string;
+}
+
+const TERRITORY_NAMES: Record<string, string> = {
+  'US': 'United States',
+  'GB': 'United Kingdom',
+  'IN': 'India',
+  'BR': 'Brazil',
+  'MX': 'Mexico',
+  'ID': 'Indonesia',
+  'PH': 'Philippines',
+  'CA': 'Canada',
+  'BD': 'Bangladesh',
+  'FR': 'France',
+  'ZA': 'South Africa',
+  'PK': 'Pakistan',
+  'KR': 'South Korea',
+  'DE': 'Germany',
+  'CO': 'Colombia',
+  'AR': 'Argentina',
+  'AU': 'Australia',
+  'TR': 'Türkiye',
+  'TH': 'Thailand',
+  'KE': 'Kenya',
+  'IT': 'Italy',
+  'ES': 'Spain',
+  'JP': 'Japan',
+  'WW': 'Worldwide',
+};
+
+function TerritoryOwnershipTable({ 
+  data, 
+  owners,
+  rightType 
+}: { 
+  data: TerritoryOwnership[];
+  owners: string[];
+  rightType: string;
+}) {
+  if (!data || data.length === 0) {
+    return (
+      <div className="text-center py-4 text-muted-foreground">
+        No {rightType} ownership data available
+      </div>
+    );
+  }
+
+  return (
+    <div className="border rounded-md overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50">
+          <tr>
+            <th className="text-left p-2 font-medium sticky left-0 bg-muted/50 min-w-[140px]">Territory</th>
+            {owners.map((owner, idx) => (
+              <th key={idx} className="text-center p-2 font-medium min-w-[100px] whitespace-nowrap">
+                {owner.length > 15 ? `${owner.substring(0, 12)}...` : owner}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row, idx) => (
+            <tr key={row.territory} className={idx % 2 === 0 ? 'bg-background' : 'bg-muted/20'} data-testid={`row-territory-${row.territory}`}>
+              <td className="p-2 sticky left-0 bg-inherit font-medium">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs opacity-60">{row.territory}</span>
+                  <span>{TERRITORY_NAMES[row.territory] || row.territory}</span>
+                </div>
+              </td>
+              {owners.map((owner, ownerIdx) => {
+                const ownerData = row.owners.find(o => o.name === owner);
+                return (
+                  <td key={ownerIdx} className="p-2 text-center font-mono text-sm">
+                    {ownerData ? (
+                      <span className={ownerData.ratio === 100 ? 'text-ownership-complete font-semibold' : ''}>
+                        {ownerData.ratio}%
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function SongDetail() {
   const [, params] = useRoute("/song/:id");
   const songId = params?.id;
@@ -39,11 +148,16 @@ export default function SongDetail() {
     enabled: !!songId,
   });
 
-  // Auto-fetch MLC data when viewing details
   const { data: mlcData, isLoading: mlcLoading, error: mlcError } = useQuery<MLCData>({
     queryKey: ['/api/compositions', songId, 'mlc'],
     enabled: !!songId,
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: ytOwnership, isLoading: ytOwnershipLoading, error: ytOwnershipError } = useQuery<YouTubeOwnershipData>({
+    queryKey: ['/api/compositions', songId, 'youtube-ownership'],
+    enabled: !!songId,
+    staleTime: 5 * 60 * 1000,
   });
 
   if (compositionLoading || claimersLoading) {
@@ -69,6 +183,15 @@ export default function SongDetail() {
     synchronizationRights: c.synchronizationRights ?? undefined,
   }));
 
+  const getOwnerList = (type: 'performance' | 'synchronization' | 'mechanical') => {
+    if (!ytOwnership?.ownership?.[type]) return [];
+    const owners = new Set<string>();
+    ytOwnership.ownership[type]?.forEach(t => {
+      t.owners.forEach(o => owners.add(o.name));
+    });
+    return Array.from(owners).sort();
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
@@ -88,10 +211,10 @@ export default function SongDetail() {
             <Button 
               variant="outline" 
               data-testid="button-view-youtube"
-              onClick={() => window.open(`https://www.youtube.com/watch?v=${composition.ytAssetId}`, '_blank')}
+              onClick={() => window.open(`https://studio.youtube.com/asset/${composition.ytAssetId}`, '_blank')}
             >
               <ExternalLink className="w-4 h-4 mr-2" />
-              View on YouTube
+              View in CMS
             </Button>
           </div>
         </div>
@@ -157,15 +280,14 @@ export default function SongDetail() {
         />
       </div>
 
-      {/* Rights Tabs */}
       <Tabs defaultValue="mechanicals" className="w-full" data-testid="tabs-rights">
         <TabsList className="grid w-full grid-cols-3">
-          <TabsTrigger value="mechanicals" data-testid="tab-mechanicals">Mechanicals (MLC)</TabsTrigger>
+          <TabsTrigger value="mechanicals" data-testid="tab-mechanicals">Mechanicals</TabsTrigger>
           <TabsTrigger value="performance" data-testid="tab-performance">Performance</TabsTrigger>
           <TabsTrigger value="sync" data-testid="tab-sync">Sync</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="mechanicals" className="mt-4">
+        <TabsContent value="mechanicals" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -189,7 +311,6 @@ export default function SongDetail() {
                 </div>
               ) : mlcData?.found ? (
                 <div className="space-y-6">
-                  {/* MLC Match Info */}
                   <div className="flex items-center gap-2 text-ownership-complete">
                     <CheckCircle2 className="w-5 h-5" />
                     <span className="font-medium">Work found in MLC database</span>
@@ -222,7 +343,6 @@ export default function SongDetail() {
                     )}
                   </div>
 
-                  {/* Publishers with Collection Shares */}
                   {mlcData.publishers && mlcData.publishers.length > 0 && (
                     <div>
                       <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
@@ -252,7 +372,6 @@ export default function SongDetail() {
                     </div>
                   )}
 
-                  {/* MLC Writers */}
                   {mlcData.writers && mlcData.writers.length > 0 && (
                     <div>
                       <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
@@ -268,20 +387,6 @@ export default function SongDetail() {
                       </div>
                     </div>
                   )}
-
-                  {/* Alternate Titles */}
-                  {mlcData.alternateTitles && mlcData.alternateTitles.length > 0 && (
-                    <div>
-                      <h4 className="text-sm font-semibold mb-2">Alternate Titles</h4>
-                      <div className="flex flex-wrap gap-2">
-                        {mlcData.alternateTitles.map((title, idx) => (
-                          <Badge key={idx} variant="outline" data-testid={`badge-alt-title-${idx}`}>
-                            {title}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="py-4 text-center">
@@ -289,61 +394,80 @@ export default function SongDetail() {
                   <p className="text-muted-foreground">
                     {mlcData?.message || 'No matching work found in MLC database'}
                   </p>
-                  {mlcData?.searchedTitle && (
-                    <p className="text-xs text-muted-foreground mt-2">
-                      Searched: "{mlcData.searchedTitle}" 
-                      {mlcData.searchedWriters && mlcData.searchedWriters.length > 0 && 
-                        ` by ${mlcData.searchedWriters.join(', ')}`
-                      }
-                    </p>
-                  )}
                 </div>
               )}
             </CardContent>
           </Card>
+
+          {ytOwnership?.found && ytOwnership?.ownership?.mechanical && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Globe className="w-5 h-5" />
+                  YouTube CMS Mechanical Rights by Territory
+                </CardTitle>
+                <CardDescription>
+                  Ownership claims registered in YouTube Content ID
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <TerritoryOwnershipTable 
+                  data={ytOwnership.ownership.mechanical} 
+                  owners={getOwnerList('mechanical')}
+                  rightType="mechanical"
+                />
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         <TabsContent value="performance" className="mt-4">
           <Card>
             <CardHeader>
-              <CardTitle>Performance Rights</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Globe className="w-5 h-5" />
+                Performance Rights by Territory
+              </CardTitle>
               <CardDescription>
-                BMI, ASCAP, and other PRO registration data
+                Global performance registrations from YouTube CMS (PROs like BMI, ASCAP, AMRA, etc.)
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 border rounded-md">
-                  <h4 className="font-medium mb-2">BMI</h4>
-                  <div className="text-sm text-muted-foreground">
-                    Status: {composition.bmiStatus ? (
-                      <Badge variant={composition.bmiStatus === 'verified' ? 'default' : 'secondary'}>
-                        {composition.bmiStatus}
-                      </Badge>
-                    ) : (
-                      <span>Not verified</span>
-                    )}
-                  </div>
-                  {composition.bmiNotes && (
-                    <p className="text-xs text-muted-foreground mt-2">{composition.bmiNotes}</p>
-                  )}
+              {ytOwnershipLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin mr-2" />
+                  <span className="text-muted-foreground">Fetching YouTube CMS ownership data...</span>
                 </div>
-                <div className="p-4 border rounded-md">
-                  <h4 className="font-medium mb-2">ASCAP</h4>
-                  <div className="text-sm text-muted-foreground">
-                    Status: {composition.ascapStatus ? (
-                      <Badge variant={composition.ascapStatus === 'verified' ? 'default' : 'secondary'}>
-                        {composition.ascapStatus}
-                      </Badge>
-                    ) : (
-                      <span>Not verified</span>
-                    )}
-                  </div>
-                  {composition.ascapNotes && (
-                    <p className="text-xs text-muted-foreground mt-2">{composition.ascapNotes}</p>
-                  )}
+              ) : ytOwnershipError ? (
+                <div className="flex items-center gap-2 text-destructive py-4">
+                  <AlertCircle className="w-5 h-5" />
+                  <span>Failed to load ownership data. Check YouTube authorization in Settings.</span>
                 </div>
-              </div>
+              ) : ytOwnership?.found && ytOwnership?.ownership?.performance ? (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-ownership-complete">
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span className="font-medium">
+                      {ytOwnership.ownership.performance.length} territories with performance claims
+                    </span>
+                  </div>
+                  <TerritoryOwnershipTable 
+                    data={ytOwnership.ownership.performance} 
+                    owners={getOwnerList('performance')}
+                    rightType="performance"
+                  />
+                </div>
+              ) : (
+                <div className="py-8 text-center">
+                  <Music className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
+                  <p className="text-muted-foreground">
+                    {ytOwnership?.message || 'No performance ownership data available'}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Connect to YouTube in Settings to view global performance registrations
+                  </p>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -351,30 +475,50 @@ export default function SongDetail() {
         <TabsContent value="sync" className="mt-4">
           <Card>
             <CardHeader>
-              <CardTitle>Synchronization Rights</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Globe className="w-5 h-5" />
+                Synchronization Rights by Territory
+              </CardTitle>
               <CardDescription>
-                YouTube CMS and sync licensing information
+                Sync licensing ownership from YouTube CMS
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <div className="text-sm text-muted-foreground">YouTube Asset ID</div>
-                  <div className="font-mono text-sm">{composition.ytAssetId}</div>
+              {ytOwnershipLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin mr-2" />
+                  <span className="text-muted-foreground">Fetching YouTube CMS ownership data...</span>
                 </div>
-                <div>
-                  <div className="text-sm text-muted-foreground">Sync Rights Claimed</div>
-                  <div className={`font-semibold ${
-                    composition.synchronizationRights === 100 
-                      ? 'text-ownership-complete' 
-                      : composition.synchronizationRights > 100
-                        ? 'text-ownership-conflict'
-                        : 'text-ownership-insufficient'
-                  }`}>
-                    {composition.synchronizationRights}%
+              ) : ytOwnershipError ? (
+                <div className="flex items-center gap-2 text-destructive py-4">
+                  <AlertCircle className="w-5 h-5" />
+                  <span>Failed to load ownership data. Check YouTube authorization in Settings.</span>
+                </div>
+              ) : ytOwnership?.found && ytOwnership?.ownership?.synchronization ? (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-ownership-complete">
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span className="font-medium">
+                      {ytOwnership.ownership.synchronization.length} territories with sync claims
+                    </span>
                   </div>
+                  <TerritoryOwnershipTable 
+                    data={ytOwnership.ownership.synchronization} 
+                    owners={getOwnerList('synchronization')}
+                    rightType="synchronization"
+                  />
                 </div>
-              </div>
+              ) : (
+                <div className="py-8 text-center">
+                  <Music className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
+                  <p className="text-muted-foreground">
+                    {ytOwnership?.message || 'No synchronization ownership data available'}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Connect to YouTube in Settings to view sync ownership by territory
+                  </p>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

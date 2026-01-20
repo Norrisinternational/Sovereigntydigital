@@ -57,6 +57,7 @@ Preferred communication style: Simple, everyday language.
   - `ownership` - MINE (your assets only) or NONE (search all YouTube CMS assets)
 - `/api/youtube/import-asset` - Import single asset from CMS search into local catalog (Zod validated)
 - `/api/compositions/:id/mlc` - Auto-fetch MLC data for a composition (searches by title/writers, returns publishers with shares)
+- `/api/compositions/:id/youtube-ownership` - Get detailed ownership by territory from YouTube CMS (performance, sync, mechanical rights with all claimers per country)
 - `/api/import/csv` - Bulk import verification data from BMI/ASCAP/Songview/MLC CSV exports
 - `/api/stats/platforms` - Cross-platform verification statistics
 
