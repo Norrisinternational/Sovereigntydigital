@@ -551,6 +551,72 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Auto-lookup MLC data for a composition
+  app.get("/api/compositions/:id/mlc", async (req, res) => {
+    try {
+      const composition = await storage.getComposition(req.params.id);
+      
+      if (!composition) {
+        return res.status(404).json({ error: 'Composition not found' });
+      }
+
+      // Search MLC using title and writers
+      const mlcResults = await searchMLCByTitle(composition.title, composition.writers || []);
+      
+      if (mlcResults.length === 0) {
+        return res.json({ 
+          found: false,
+          message: 'No matching works found in MLC database',
+          searchedTitle: composition.title,
+          searchedWriters: composition.writers || []
+        });
+      }
+
+      // Get full details for the first (best) match
+      const bestMatch = mlcResults[0];
+      if (bestMatch.mlcSongCode) {
+        const workDetails = await getMLCWorkDetails(bestMatch.mlcSongCode);
+        
+        if (workDetails) {
+          return res.json({
+            found: true,
+            mlcSongCode: workDetails.mlcSongCode,
+            title: workDetails.primaryTitle,
+            iswc: workDetails.iswc,
+            artists: workDetails.artists,
+            writers: formatMLCWriters(workDetails.writers),
+            publishers: formatMLCPublishers(workDetails.publishers),
+            alternateTitles: workDetails.akas?.map(a => a.akaTitle) || [],
+            allMatches: mlcResults.map(r => ({
+              mlcSongCode: r.mlcSongCode,
+              title: r.workTitle,
+              iswc: r.iswc
+            }))
+          });
+        }
+      }
+
+      // Return basic match info if details fetch failed
+      return res.json({
+        found: true,
+        mlcSongCode: bestMatch.mlcSongCode,
+        title: bestMatch.workTitle,
+        iswc: bestMatch.iswc,
+        writers: bestMatch.writers?.map(w => 
+          [w.writerFirstName, w.writerLastName].filter(Boolean).join(' ')
+        ) || [],
+        allMatches: mlcResults.map(r => ({
+          mlcSongCode: r.mlcSongCode,
+          title: r.workTitle,
+          iswc: r.iswc
+        }))
+      });
+    } catch (error: any) {
+      console.error('Error fetching MLC data for composition:', error.message);
+      res.status(500).json({ error: 'Failed to fetch MLC data' });
+    }
+  });
+
   app.delete("/api/compositions/:id", async (req, res) => {
     try {
       await storage.deleteClaimersForComposition(req.params.id);
