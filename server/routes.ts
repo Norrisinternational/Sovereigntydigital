@@ -1660,6 +1660,66 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Diagnostic endpoint to check OAuth status and song data - works on both dev and prod
+  app.get("/api/diagnostics", async (req, res) => {
+    try {
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      const accessToken = await storage.getSetting('google_access_token');
+      const refreshToken = await storage.getSetting('google_refresh_token');
+      const expiresAtStr = await storage.getSetting('google_token_expires_at');
+      
+      // Get sample compositions to check asset ID format
+      const allCompositions = await storage.searchAndFilterCompositions(null, null);
+      const sampleCompositions = allCompositions.slice(0, 5).map(c => ({
+        id: c.id,
+        title: c.title,
+        ytAssetId: c.ytAssetId,
+        hasCmsAssetId: c.ytAssetId ? /^A\d+$/.test(c.ytAssetId) : false,
+        mechanicalRights: c.mechanicalRights,
+        performanceRights: c.performanceRights,
+      }));
+      
+      const cmsAssetCount = allCompositions.filter(c => c.ytAssetId && /^A\d+$/.test(c.ytAssetId)).length;
+      const videoIdCount = allCompositions.filter(c => c.ytAssetId && !/^A\d+$/.test(c.ytAssetId)).length;
+      
+      // Try to get content owner info
+      let contentOwnerInfo = null;
+      let contentOwnerError = null;
+      try {
+        const contentOwner = await getContentOwner();
+        contentOwnerInfo = contentOwner;
+      } catch (e: any) {
+        contentOwnerError = e.message;
+      }
+      
+      res.json({
+        environment: process.env.NODE_ENV || 'unknown',
+        oauth: {
+          hasClientId: !!clientId,
+          hasClientSecret: !!clientSecret,
+          hasAccessToken: !!(accessToken && accessToken.length > 0),
+          hasRefreshToken: !!(refreshToken && refreshToken.length > 0),
+          tokenExpiry: expiresAtStr ? new Date(parseInt(expiresAtStr)).toISOString() : 'not set',
+          isExpired: expiresAtStr ? Date.now() > parseInt(expiresAtStr) : 'unknown',
+        },
+        contentOwner: contentOwnerInfo,
+        contentOwnerError,
+        songs: {
+          total: allCompositions.length,
+          withCmsAssetId: cmsAssetCount,
+          withVideoId: videoIdCount,
+          samples: sampleCompositions,
+        },
+        message: cmsAssetCount === 0 
+          ? 'No songs have proper CMS Asset IDs. Import from YouTube CMS Search to get territory data.'
+          : `${cmsAssetCount} songs have proper CMS Asset IDs and can show territory data.`,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   // Debug endpoint to check raw CMS assets - paginates through ALL assets
   app.get("/api/youtube/raw-assets", async (req, res) => {
     try {
