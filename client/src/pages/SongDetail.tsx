@@ -5,9 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, ExternalLink, Loader2, CheckCircle2, AlertCircle, Building2, User, Globe, Music } from "lucide-react";
+import { ArrowLeft, ExternalLink, Loader2, CheckCircle2, AlertCircle, Building2, User, Globe, Music, RefreshCw } from "lucide-react";
 import { Link, useRoute } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import type { Composition, Claimer } from "@shared/schema";
 
 interface MLCData {
@@ -144,10 +146,34 @@ function TerritoryOwnershipTable({
 export default function SongDetail() {
   const [, params] = useRoute("/song/:id");
   const songId = params?.id;
+  const { toast } = useToast();
 
   const { data: composition, isLoading: compositionLoading } = useQuery<Composition>({
     queryKey: ['/api/compositions', songId],
     enabled: !!songId,
+  });
+
+  const syncOwnershipMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest('POST', `/api/compositions/${songId}/sync-youtube-ownership`);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions', songId] });
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions', songId, 'claimers'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions', songId, 'youtube-ownership'] });
+      toast({
+        title: "Ownership synced",
+        description: data.message || `Synced ${data.claimers?.length || 0} claimers from YouTube CMS`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Sync failed",
+        description: error.message || "Could not sync ownership data from YouTube CMS",
+        variant: "destructive",
+      });
+    },
   });
 
   const { data: claimers = [], isLoading: claimersLoading } = useQuery<Claimer[]>({
@@ -221,14 +247,31 @@ export default function SongDetail() {
                 Asset ID: {composition.ytAssetId}
               </p>
             </div>
-            <Button 
-              variant="outline" 
-              data-testid="button-view-youtube"
-              onClick={() => window.open(`https://studio.youtube.com/asset/${composition.ytAssetId}`, '_blank')}
-            >
-              <ExternalLink className="w-4 h-4 mr-2" />
-              View in CMS
-            </Button>
+            <div className="flex gap-2">
+              {hasValidAssetId && (
+                <Button 
+                  variant="default"
+                  data-testid="button-sync-youtube"
+                  onClick={() => syncOwnershipMutation.mutate()}
+                  disabled={syncOwnershipMutation.isPending}
+                >
+                  {syncOwnershipMutation.isPending ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4 mr-2" />
+                  )}
+                  Sync from CMS
+                </Button>
+              )}
+              <Button 
+                variant="outline" 
+                data-testid="button-view-youtube"
+                onClick={() => window.open(`https://studio.youtube.com/asset/${composition.ytAssetId}`, '_blank')}
+              >
+                <ExternalLink className="w-4 h-4 mr-2" />
+                View in CMS
+              </Button>
+            </div>
           </div>
         </div>
       </div>

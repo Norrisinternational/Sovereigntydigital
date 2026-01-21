@@ -742,6 +742,8 @@ export interface DetailedAssetOwnership {
   assetId: string;
   title?: string;
   type?: string;
+  writers?: string[];
+  iswc?: string;
   ownership: AssetOwnershipByType;
   allTerritories: string[]; // List of all territories with ownership claims
   allOwners: string[]; // List of all unique owner names
@@ -791,9 +793,23 @@ export async function getAssetOwnershipDetails(assetId: string): Promise<Detaile
     // Log raw ownership structure for debugging
     console.log('Asset ownership structure:', JSON.stringify(asset.ownership, null, 2).substring(0, 1000));
 
-    // Extract metadata
+    // Extract metadata - music compositions have metadata in .metadata.music
     const metadata = asset.metadata?.music || asset.metadata || {};
     const title = metadata.title || asset.id;
+    
+    // Extract writers from composer and writer fields
+    const writers: string[] = [];
+    if (metadata.composer) {
+      const composerArr = Array.isArray(metadata.composer) ? metadata.composer : [metadata.composer];
+      composerArr.forEach((c: string) => { if (c && !writers.includes(c)) writers.push(c); });
+    }
+    if (metadata.writer) {
+      const writerArr = Array.isArray(metadata.writer) ? metadata.writer : [metadata.writer];
+      writerArr.forEach((w: string) => { if (w && !writers.includes(w)) writers.push(w); });
+    }
+    
+    // Extract ISWC
+    const iswc = metadata.iswc || null;
     
     // Process ownership data by type
     const ownership: AssetOwnershipByType = {};
@@ -851,12 +867,14 @@ export async function getAssetOwnershipDetails(assetId: string): Promise<Detaile
       }
     }
 
-    console.log(`Asset ${assetId} ownership: ${allTerritories.size} territories, ${allOwners.size} owners`);
+    console.log(`Asset ${assetId} ownership: ${allTerritories.size} territories, ${allOwners.size} owners, ${writers.length} writers`);
 
     return {
       assetId,
       title,
       type: asset.type,
+      writers: writers.length > 0 ? writers : undefined,
+      iswc: iswc || undefined,
       ownership,
       allTerritories: Array.from(allTerritories).sort(),
       allOwners: Array.from(allOwners).sort(),

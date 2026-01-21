@@ -718,6 +718,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         assetId: ownershipDetails.assetId,
         title: ownershipDetails.title,
         type: ownershipDetails.type,
+        writers: ownershipDetails.writers,
+        iswc: ownershipDetails.iswc,
         ownership: ownershipDetails.ownership,
         allTerritories: ownershipDetails.allTerritories,
         allOwners: ownershipDetails.allOwners,
@@ -725,6 +727,134 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Error fetching YouTube ownership:', error.message);
       res.status(500).json({ error: 'Failed to fetch ownership data' });
+    }
+  });
+
+  // Sync ownership data from YouTube CMS to local database
+  // This updates the composition's writers and creates claimers from ownership
+  app.post("/api/compositions/:id/sync-youtube-ownership", async (req, res) => {
+    try {
+      const composition = await storage.getComposition(req.params.id);
+      
+      if (!composition) {
+        return res.status(404).json({ error: 'Composition not found' });
+      }
+
+      if (!composition.ytAssetId) {
+        return res.status(400).json({ error: 'No YouTube Asset ID linked to this composition' });
+      }
+
+      // Check if asset ID looks like a valid CMS asset ID
+      const isValidAssetIdFormat = /^A\d+$/.test(composition.ytAssetId);
+      if (!isValidAssetIdFormat) {
+        return res.status(400).json({ 
+          error: 'Invalid Asset ID format',
+          message: `YouTube CMS Asset IDs start with 'A' followed by numbers. Current ID "${composition.ytAssetId}" appears to be a video ID.`,
+          hint: 'Find the correct CMS Asset ID in YouTube Studio Content Manager and update this composition.'
+        });
+      }
+
+      const ownershipDetails = await getAssetOwnershipDetails(composition.ytAssetId);
+      
+      if (!ownershipDetails) {
+        return res.status(400).json({ error: 'Could not fetch ownership data from YouTube CMS' });
+      }
+
+      // Update composition with writers from YouTube CMS
+      const updates: any = {};
+      if (ownershipDetails.writers && ownershipDetails.writers.length > 0) {
+        updates.writers = ownershipDetails.writers;
+      }
+      if (ownershipDetails.iswc) {
+        updates.iswc = ownershipDetails.iswc;
+      }
+
+      // Calculate totals from ownership data (using US as reference territory, or first available)
+      // This mirrors YouTube CMS display which shows US/primary territory rights
+      const claimerRights: Map<string, { mechanical: number; performance: number; sync: number }> = new Map();
+      
+      // Helper to aggregate rights for a type from a specific territory
+      const aggregateRights = (ownershipType: any[] | undefined, rightType: 'mechanical' | 'performance' | 'sync') => {
+        if (!ownershipType || ownershipType.length === 0) return;
+        
+        // Find US territory first (primary market), fallback to first available territory
+        const targetTerritory = ownershipType.find(t => t.territory === 'US') || ownershipType[0];
+        if (!targetTerritory || !targetTerritory.owners) return;
+        
+        for (const owner of targetTerritory.owners) {
+          // Skip empty or invalid owner names
+          const ownerName = owner.name?.trim();
+          if (!ownerName) continue;
+          
+          if (!claimerRights.has(ownerName)) {
+            claimerRights.set(ownerName, { mechanical: 0, performance: 0, sync: 0 });
+          }
+          const rights = claimerRights.get(ownerName)!;
+          rights[rightType] = typeof owner.ratio === 'number' ? owner.ratio : 0;
+        }
+      };
+      
+      // Process each ownership type if available
+      if (ownershipDetails.ownership) {
+        aggregateRights(ownershipDetails.ownership.mechanical, 'mechanical');
+        aggregateRights(ownershipDetails.ownership.performance, 'performance');
+        aggregateRights(ownershipDetails.ownership.synchronization, 'sync');
+        
+        // Also check general ownership as fallback if no specific types
+        if (ownershipDetails.ownership.general && claimerRights.size === 0) {
+          aggregateRights(ownershipDetails.ownership.general, 'mechanical');
+          aggregateRights(ownershipDetails.ownership.general, 'performance');
+          aggregateRights(ownershipDetails.ownership.general, 'sync');
+        }
+      }
+      
+      // Calculate totals for composition
+      let totalMech = 0, totalPerf = 0, totalSync = 0;
+      for (const [, rights] of claimerRights) {
+        totalMech += rights.mechanical;
+        totalPerf += rights.performance;
+        totalSync += rights.sync;
+      }
+      
+      updates.mechanicalRights = totalMech;
+      updates.performanceRights = totalPerf;
+      updates.synchronizationRights = totalSync;
+      updates.ownershipStatus = calculateOwnershipStatus(totalMech, totalPerf, totalSync);
+      
+      // Update composition
+      const updatedComposition = await storage.updateComposition(composition.id, updates);
+      
+      // Only delete and replace claimers if we have ownership data to replace them with
+      let createdClaimers: any[] = [];
+      if (claimerRights.size > 0) {
+        await storage.deleteClaimersForComposition(composition.id);
+        
+        for (const [name, rights] of claimerRights) {
+          const claimer = await storage.createClaimer({
+            compositionId: composition.id,
+            name,
+            mechanicalRights: rights.mechanical,
+            performanceRights: rights.performance,
+            synchronizationRights: rights.sync,
+          });
+          createdClaimers.push(claimer);
+        }
+      }
+      
+      const message = claimerRights.size > 0 
+        ? `Synced ${createdClaimers.length} claimers and ${ownershipDetails.writers?.length || 0} writers from YouTube CMS`
+        : `Updated metadata (${ownershipDetails.writers?.length || 0} writers). No claimer ownership data found in YouTube CMS.`;
+      
+      res.json({
+        success: true,
+        message,
+        composition: updatedComposition,
+        claimers: createdClaimers,
+        writers: ownershipDetails.writers,
+      });
+    } catch (error: any) {
+      console.error('Error syncing YouTube ownership:', error.message);
+      res.status(500).json({ error: 'Failed to sync ownership data' });
     }
   });
 
