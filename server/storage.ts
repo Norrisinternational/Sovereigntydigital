@@ -24,6 +24,7 @@ export interface IStorage {
   
   getClaimersForComposition(compositionId: string): Promise<Claimer[]>;
   createClaimer(claimer: InsertClaimer): Promise<Claimer>;
+  updateClaimerWallet(id: string, walletAddress?: string, walletId?: string): Promise<Claimer | undefined>;
   deleteClaimersForComposition(compositionId: string): Promise<void>;
   
   getAlerts(): Promise<Alert[]>;
@@ -188,6 +189,18 @@ export class PostgresStorage implements IStorage {
 
   async createClaimer(insertClaimer: InsertClaimer): Promise<Claimer> {
     const result = await db.insert(claimers).values(insertClaimer).returning();
+    return result[0];
+  }
+
+  async updateClaimerWallet(id: string, walletAddress?: string, walletId?: string): Promise<Claimer | undefined> {
+    const updates: Partial<{ walletAddress: string; walletId: string }> = {};
+    if (walletAddress !== undefined) updates.walletAddress = walletAddress;
+    if (walletId !== undefined) updates.walletId = walletId;
+    
+    const result = await db.update(claimers)
+      .set(updates)
+      .where(eq(claimers.id, id))
+      .returning();
     return result[0];
   }
 

@@ -48,6 +48,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.patch("/api/claimers/:id/wallet", async (req, res) => {
+    try {
+      const { z } = await import("zod");
+      const walletUpdateSchema = z.object({
+        walletAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/, "Invalid Ethereum address").optional(),
+        walletId: z.string().min(1).optional()
+      }).refine(data => data.walletAddress || data.walletId, {
+        message: "walletAddress or walletId is required"
+      });
+      
+      const parsed = walletUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message });
+      }
+      
+      const { walletAddress, walletId } = parsed.data;
+      const claimer = await storage.updateClaimerWallet(req.params.id, walletAddress, walletId);
+      if (!claimer) {
+        return res.status(404).json({ error: "Claimer not found" });
+      }
+      
+      res.json(claimer);
+    } catch (error) {
+      console.error('Error updating claimer wallet:', error);
+      res.status(500).json({ error: 'Failed to update claimer wallet' });
+    }
+  });
+
   app.post("/api/compositions", async (req, res) => {
     try {
       const validatedData = insertCompositionSchema.parse(req.body);
@@ -2045,6 +2073,138 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error('Token import error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ============================================
+  // COINBASE BLOCKCHAIN INTEGRATION ENDPOINTS
+  // ============================================
+  
+  const { coinbaseService } = await import("./coinbase");
+
+  // Get Coinbase integration status
+  app.get("/api/coinbase/status", async (req, res) => {
+    try {
+      const status = coinbaseService.getStatus();
+      res.json(status);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Create a new managed wallet for a rights holder
+  app.post("/api/coinbase/wallets", async (req, res) => {
+    try {
+      if (!coinbaseService.isReady()) {
+        return res.status(503).json({ 
+          error: "Coinbase integration not configured",
+          hint: "Add COINBASE_CDP_API_KEY_NAME and COINBASE_CDP_PRIVATE_KEY secrets"
+        });
+      }
+      
+      const wallet = await coinbaseService.createWallet();
+      res.json(wallet);
+    } catch (error: any) {
+      console.error("[Coinbase] Create wallet error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // List all managed wallets
+  app.get("/api/coinbase/wallets", async (req, res) => {
+    try {
+      if (!coinbaseService.isReady()) {
+        return res.status(503).json({ 
+          error: "Coinbase integration not configured",
+          hint: "Add COINBASE_CDP_API_KEY_NAME and COINBASE_CDP_PRIVATE_KEY secrets"
+        });
+      }
+      
+      const wallets = await coinbaseService.listWallets();
+      res.json(wallets);
+    } catch (error: any) {
+      console.error("[Coinbase] List wallets error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get wallet by ID
+  app.get("/api/coinbase/wallets/:walletId", async (req, res) => {
+    try {
+      if (!coinbaseService.isReady()) {
+        return res.status(503).json({ 
+          error: "Coinbase integration not configured",
+          hint: "Add COINBASE_CDP_API_KEY_NAME and COINBASE_CDP_PRIVATE_KEY secrets"
+        });
+      }
+      
+      const wallet = await coinbaseService.getWallet(req.params.walletId);
+      if (!wallet) {
+        return res.status(404).json({ error: "Wallet not found" });
+      }
+      res.json(wallet);
+    } catch (error: any) {
+      console.error("[Coinbase] Get wallet error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get wallet balance
+  app.get("/api/coinbase/wallets/:walletId/balance", async (req, res) => {
+    try {
+      if (!coinbaseService.isReady()) {
+        return res.status(503).json({ 
+          error: "Coinbase integration not configured",
+          hint: "Add COINBASE_CDP_API_KEY_NAME and COINBASE_CDP_PRIVATE_KEY secrets"
+        });
+      }
+      
+      const balances = await coinbaseService.getWalletBalance(req.params.walletId);
+      res.json(balances);
+    } catch (error: any) {
+      console.error("[Coinbase] Get balance error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Transfer USDC from managed wallet to destination
+  // SECURITY: Development-only endpoint for testing. Production transfers need proper auth.
+  app.post("/api/coinbase/transfer", async (req, res) => {
+    // Security: Only allow in development environment
+    if (process.env.NODE_ENV !== 'development') {
+      return res.status(403).json({ 
+        error: "USDC transfers are disabled in production for security.",
+        hint: "Production transfers require proper authentication and approval workflows."
+      });
+    }
+    
+    try {
+      if (!coinbaseService.isReady()) {
+        return res.status(503).json({ 
+          error: "Coinbase integration not configured",
+          hint: "Add COINBASE_CDP_API_KEY_NAME and COINBASE_CDP_PRIVATE_KEY secrets"
+        });
+      }
+      
+      // Zod validation for transfer request
+      const { z } = await import("zod");
+      const transferSchema = z.object({
+        fromWalletId: z.string().min(1, "fromWalletId is required"),
+        toAddress: z.string().min(1, "toAddress is required").regex(/^0x[a-fA-F0-9]{40}$/, "Invalid Ethereum address"),
+        amount: z.number().positive("Amount must be positive")
+      });
+      
+      const parsed = transferSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message });
+      }
+      
+      const { fromWalletId, toAddress, amount } = parsed.data;
+      const result = await coinbaseService.transferUSDC(fromWalletId, toAddress, amount);
+      res.json(result);
+    } catch (error: any) {
+      console.error("[Coinbase] Transfer error:", error);
       res.status(500).json({ error: error.message });
     }
   });

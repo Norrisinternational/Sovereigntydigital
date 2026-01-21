@@ -23,7 +23,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key } from "lucide-react";
+import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2 } from "lucide-react";
+import { SiCoinbase } from "react-icons/si";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Contract, Composition } from "@shared/schema";
@@ -66,6 +67,14 @@ export default function Settings() {
 
   const { data: compositions = [] } = useQuery<Composition[]>({
     queryKey: ['/api/compositions'],
+  });
+
+  const { data: coinbaseStatus, isLoading: coinbaseLoading } = useQuery<{ 
+    configured: boolean; 
+    network: string;
+    message: string;
+  }>({
+    queryKey: ['/api/coinbase/status'],
   });
 
   const createContractMutation = useMutation({
@@ -304,6 +313,10 @@ export default function Settings() {
           <TabsTrigger value="general" data-testid="tab-general">
             <SettingsIcon className="w-4 h-4 mr-2" />
             General
+          </TabsTrigger>
+          <TabsTrigger value="blockchain" data-testid="tab-blockchain">
+            <Wallet className="w-4 h-4 mr-2" />
+            Blockchain
           </TabsTrigger>
         </TabsList>
 
@@ -848,6 +861,108 @@ export default function Settings() {
                     <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">Connected</Badge>
                   </div>
                 </div>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="blockchain" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-3">
+                <SiCoinbase className="w-8 h-8 text-blue-500" />
+                <div>
+                  <CardTitle>Coinbase Blockchain Integration</CardTitle>
+                  <CardDescription>
+                    Manage blockchain wallets and royalty payments on Base network
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="p-4 bg-muted rounded-lg space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium">Integration Status</span>
+                  {coinbaseLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : coinbaseStatus?.configured ? (
+                    <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">
+                      <CheckCircle2 className="w-3 h-3 mr-1" />
+                      Configured
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-yellow-500/20 text-yellow-700 dark:text-yellow-400">
+                      <XCircle className="w-3 h-3 mr-1" />
+                      Not Configured
+                    </Badge>
+                  )}
+                </div>
+                {coinbaseStatus?.network && (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">Network</span>
+                    <span className="font-mono">{coinbaseStatus.network}</span>
+                  </div>
+                )}
+                <p className="text-sm text-muted-foreground">
+                  {coinbaseStatus?.message}
+                </p>
+              </div>
+
+              {!coinbaseStatus?.configured && (
+                <div className="p-4 border border-dashed rounded-lg space-y-3">
+                  <h4 className="font-medium flex items-center gap-2">
+                    <Key className="w-4 h-4" />
+                    Setup Instructions
+                  </h4>
+                  <ol className="list-decimal list-inside space-y-2 text-sm text-muted-foreground">
+                    <li>Create a Coinbase Developer Platform (CDP) account at <a href="https://portal.cdp.coinbase.com" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">portal.cdp.coinbase.com</a></li>
+                    <li>Create a new API Key for your project</li>
+                    <li>Add the following secrets to your Replit environment:
+                      <ul className="list-disc list-inside ml-4 mt-1 space-y-1">
+                        <li><code className="bg-muted px-1 rounded">COINBASE_CDP_API_KEY_NAME</code> - Your CDP API key name</li>
+                        <li><code className="bg-muted px-1 rounded">COINBASE_CDP_PRIVATE_KEY</code> - Your CDP private key</li>
+                      </ul>
+                    </li>
+                    <li>Restart the application to apply changes</li>
+                  </ol>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <h4 className="font-medium flex items-center gap-2">
+                  <Wallet className="w-4 h-4" />
+                  Blockchain Features
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 border rounded-lg">
+                    <div className="flex items-center gap-2 mb-2">
+                      <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center">
+                        <Wallet className="w-4 h-4 text-blue-500" />
+                      </div>
+                      <span className="font-medium">Wallet Management</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      Create and manage blockchain wallets for rights holders to receive royalty payments.
+                    </p>
+                  </div>
+                  <div className="p-4 border rounded-lg">
+                    <div className="flex items-center gap-2 mb-2">
+                      <div className="w-8 h-8 rounded-full bg-green-500/20 flex items-center justify-center">
+                        <Link2 className="w-4 h-4 text-green-500" />
+                      </div>
+                      <span className="font-medium">USDC Payments</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      Distribute royalty payments in USDC stablecoin on Base network with low transaction fees.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 bg-blue-500/10 rounded-lg">
+                <p className="text-sm">
+                  <strong>Coming Soon:</strong> NFT ownership certificates for compositions and automated royalty split payments based on registered ownership percentages.
+                </p>
               </div>
             </CardContent>
           </Card>

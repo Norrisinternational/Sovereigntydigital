@@ -142,3 +142,16 @@ Preferred communication style: Simple, everyday language.
 - **Complete**: All three right types equal exactly 100%
 
 **YouTube Data Flow**: The sync endpoint fetches user videos from YouTube, extracts metadata (including writers from descriptions), and creates/updates composition records with associated claimers.
+
+**Coinbase Blockchain Integration**: The platform integrates with Coinbase Developer Platform (CDP) SDK for blockchain features on Base network:
+- Server-side wallet management via `@coinbase/coinbase-sdk`
+- USDC stablecoin payments for royalty distribution
+- Wallet addresses stored on claimers table (`walletAddress`, `walletId` fields)
+- API endpoints: `/api/coinbase/status`, `/api/coinbase/wallets`, `/api/coinbase/transfer`
+- Requires secrets: `COINBASE_CDP_API_KEY_NAME`, `COINBASE_CDP_PRIVATE_KEY`
+- Future: NFT minting for ownership certificates, smart contract royalty splits
+
+**Development Token Sync**: For syncing YouTube OAuth tokens between development and production:
+- Export endpoint: `/api/youtube/export-tokens` (development-only)
+- Import endpoint: `/api/youtube/import-token` (development-only)
+- Security: Both endpoints restricted to development environment only

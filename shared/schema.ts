@@ -42,6 +42,8 @@ export const claimers = pgTable("claimers", {
   mechanicalRights: real("mechanical_rights"),
   performanceRights: real("performance_rights"),
   synchronizationRights: real("synchronization_rights"),
+  walletAddress: text("wallet_address"),
+  walletId: text("wallet_id"),
 });
 
 export const territories = pgTable("territories", {
