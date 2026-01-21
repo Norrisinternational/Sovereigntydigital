@@ -1933,6 +1933,122 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Token export endpoint - DEVELOPMENT ONLY
+  // Returns refresh token for cross-environment sync
+  // Security: Only available in development environment
+  app.get("/api/youtube/export-tokens", async (req, res) => {
+    // Security: Only allow in development environment
+    if (process.env.NODE_ENV !== 'development') {
+      return res.status(403).json({ 
+        error: 'Token export is only available in development environment.',
+        hint: 'For production sync, use the Google OAuth flow directly in the published app.',
+        alternative: 'Go to Settings -> Authorize with Google in your published app.'
+      });
+    }
+    
+    try {
+      const refreshToken = await storage.getSetting('google_refresh_token');
+      
+      if (!refreshToken) {
+        return res.json({ 
+          success: false, 
+          message: 'No refresh token available. Please authorize with Google first.',
+          instructions: 'Go to Settings -> Google Cloud Credentials -> Authorize with Google'
+        });
+      }
+      
+      // Return token with security warnings
+      res.json({ 
+        success: true,
+        refreshToken: refreshToken,
+        message: 'Copy this refresh token and use the import endpoint in your development environment.',
+        warning: 'SECURITY: Keep this token private - it provides access to your YouTube CMS. Do not share publicly.',
+        usage: 'In development: Settings -> Google Cloud Credentials -> Import Token'
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Token import endpoint - DEVELOPMENT ONLY
+  // This endpoint is restricted to development environment for security
+  app.post("/api/youtube/import-token", async (req, res) => {
+    // Security: Only allow in development environment
+    if (process.env.NODE_ENV !== 'development') {
+      return res.status(403).json({ 
+        error: 'This endpoint is only available in development environment for security reasons.',
+        hint: 'Use the published app OAuth flow instead.'
+      });
+    }
+    
+    try {
+      const { refreshToken } = req.body;
+      
+      // Validate input
+      if (!refreshToken || typeof refreshToken !== 'string' || refreshToken.trim().length < 10) {
+        return res.status(400).json({ error: 'A valid refreshToken is required' });
+      }
+      
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+      
+      if (!clientId || !clientSecret) {
+        return res.status(400).json({ error: 'Google credentials not configured' });
+      }
+      
+      // Try to get a new access token using the refresh token
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      
+      if (!tokenResponse.ok) {
+        const errorText = await tokenResponse.text();
+        console.error('Token refresh failed:', tokenResponse.status, errorText);
+        return res.status(400).json({ 
+          error: 'Invalid refresh token or token refresh failed',
+          details: errorText 
+        });
+      }
+      
+      const tokenData = await tokenResponse.json();
+      
+      // Save the tokens
+      await storage.setSetting('google_refresh_token', refreshToken);
+      console.log('Refresh token imported successfully');
+      
+      if (tokenData.access_token) {
+        await storage.setSetting('google_access_token', tokenData.access_token);
+        console.log('Access token obtained successfully');
+      }
+      
+      if (tokenData.expires_in) {
+        const expiresAt = Date.now() + (tokenData.expires_in * 1000);
+        await storage.setSetting('google_token_expires_at', String(expiresAt));
+      }
+      
+      // Test the token by fetching content owner
+      const contentOwner = await getContentOwner();
+      
+      res.json({ 
+        success: true,
+        message: 'Token imported and validated successfully!',
+        contentOwner: contentOwner,
+      });
+    } catch (error: any) {
+      console.error('Token import error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }

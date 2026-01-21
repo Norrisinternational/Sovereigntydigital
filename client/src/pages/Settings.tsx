@@ -43,6 +43,9 @@ export default function Settings() {
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookTestLoading, setWebhookTestLoading] = useState(false);
   const [googleTestLoading, setGoogleTestLoading] = useState(false);
+  const [importTokenValue, setImportTokenValue] = useState("");
+  const [importTokenLoading, setImportTokenLoading] = useState(false);
+  const [showImportToken, setShowImportToken] = useState(false);
 
   const { data: contracts = [], isLoading: contractsLoading } = useQuery<Contract[]>({
     queryKey: ['/api/contracts'],
@@ -140,6 +143,49 @@ export default function Settings() {
         description: "Failed to start authorization. Please check your credentials.",
         variant: "destructive",
       });
+    }
+  };
+
+  const importToken = async () => {
+    if (!importTokenValue.trim()) {
+      toast({
+        title: "Error",
+        description: "Please enter a refresh token to import.",
+        variant: "destructive",
+      });
+      return;
+    }
+    
+    setImportTokenLoading(true);
+    try {
+      const res = await apiRequest('POST', '/api/youtube/import-token', { 
+        refreshToken: importTokenValue.trim() 
+      });
+      const data = await res.json();
+      
+      if (data.success) {
+        toast({
+          title: "Token Imported",
+          description: `Successfully connected to ${data.contentOwner?.displayName || 'YouTube CMS'}!`,
+        });
+        setImportTokenValue("");
+        setShowImportToken(false);
+        queryClient.invalidateQueries({ queryKey: ['/api/settings/google-credentials'] });
+      } else {
+        toast({
+          title: "Import Failed",
+          description: data.error || "Failed to import token. Please check the token and try again.",
+          variant: "destructive",
+        });
+      }
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: "Failed to import token. Please check the token and try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setImportTokenLoading(false);
     }
   };
 
@@ -543,7 +589,49 @@ export default function Settings() {
                       <Trash2 className="w-4 h-4 mr-2" />
                       Clear Authorization
                     </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => setShowImportToken(!showImportToken)}
+                      data-testid="button-toggle-import-token"
+                    >
+                      <Key className="w-4 h-4 mr-2" />
+                      {showImportToken ? 'Hide' : 'Import Token'}
+                    </Button>
                   </div>
+                  
+                  {showImportToken && (
+                    <div className="mt-4 p-4 border rounded-lg space-y-3 bg-muted/50">
+                      <div className="space-y-2">
+                        <Label htmlFor="import-token">Import Refresh Token (Development Only)</Label>
+                        <p className="text-xs text-muted-foreground">
+                          This feature allows syncing tokens between environments during development.
+                          The token export/import endpoints are only available in development mode for security.
+                        </p>
+                        <div className="flex gap-2">
+                          <Input
+                            id="import-token"
+                            type="password"
+                            placeholder="Paste refresh token from production..."
+                            value={importTokenValue}
+                            onChange={(e) => setImportTokenValue(e.target.value)}
+                            data-testid="input-import-token"
+                          />
+                          <Button
+                            onClick={importToken}
+                            disabled={importTokenLoading || !importTokenValue.trim()}
+                            data-testid="button-import-token"
+                          >
+                            {importTokenLoading ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              'Import'
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  
                   <p className="text-xs text-muted-foreground">
                     To change credentials, update the secrets in your Replit Secrets tab.
                   </p>
