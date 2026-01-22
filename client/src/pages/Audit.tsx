@@ -36,11 +36,11 @@ interface AuditWork {
 interface AuditResult {
   work: AuditWork;
   platforms: {
-    youtube: { found: boolean; assetId?: string; ownership?: number; source?: string };
+    youtube: { found: boolean; assetId?: string; ownership?: number; source?: string; inCatalog?: boolean; ownedByOther?: boolean };
     bmi: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
     ascap: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
     songview: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
-    mlc: { found: boolean; workId?: string; status?: string; source?: string };
+    mlc: { found: boolean; workId?: string; status?: string; source?: string; inCatalog?: boolean };
   };
   missingPlatforms: string[];
   collectionGaps: string[];
@@ -503,10 +503,14 @@ export default function Audit() {
 
               <Card className="bg-blue-50 dark:bg-blue-950 border-blue-200 dark:border-blue-800">
                 <CardContent className="pt-4 pb-3">
-                  <p className="text-sm text-blue-700 dark:text-blue-300">
-                    <strong>Live API Search:</strong> YouTube CMS and MLC are searched directly via their APIs. 
-                    BMI, ASCAP, and Songview require manual verification - click "Verify" links to check on their websites.
-                  </p>
+                  <div className="text-sm text-blue-700 dark:text-blue-300 space-y-1">
+                    <p><strong>Global Search:</strong> Searches ALL records in YouTube CMS and MLC - not just your catalog.</p>
+                    <p className="text-xs">
+                      <span className="inline-flex items-center gap-1"><CheckCircle2 className="w-3 h-3 text-green-500" /> Owned</span> = in your catalog | 
+                      <span className="inline-flex items-center gap-1 ml-2"><AlertCircle className="w-3 h-3 text-yellow-500" /> Found</span> = exists but not claimed by you | 
+                      <span className="inline-flex items-center gap-1 ml-2"><XCircle className="w-3 h-3 text-red-500" /></span> = not found
+                    </p>
+                  </div>
                 </CardContent>
               </Card>
 
@@ -570,9 +574,16 @@ export default function Audit() {
                             <TableCell className="text-center">
                               {result.platforms.youtube.found ? (
                                 <div className="flex flex-col items-center gap-0.5">
-                                  <CheckCircle2 className="w-4 h-4 text-green-500" />
-                                  {result.platforms.youtube.source === 'cms' && (
-                                    <span className="text-[10px] text-green-600 font-medium">API</span>
+                                  {result.platforms.youtube.inCatalog ? (
+                                    <>
+                                      <CheckCircle2 className="w-4 h-4 text-green-500" />
+                                      <span className="text-[10px] text-green-600 font-medium">Owned</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <AlertCircle className="w-4 h-4 text-yellow-500" />
+                                      <span className="text-[10px] text-yellow-600 font-medium">Found</span>
+                                    </>
                                   )}
                                 </div>
                               ) : (
@@ -634,9 +645,9 @@ export default function Audit() {
                               {result.platforms.mlc.found ? (
                                 <div className="flex flex-col items-center gap-0.5">
                                   <CheckCircle2 className="w-4 h-4 text-green-500" />
-                                  {result.platforms.mlc.source === 'api' && (
-                                    <span className="text-[10px] text-green-600 font-medium">API</span>
-                                  )}
+                                  <span className="text-[10px] text-green-600 font-medium">
+                                    {result.platforms.mlc.source === 'api' ? 'API' : 'Verified'}
+                                  </span>
                                 </div>
                               ) : (
                                 <XCircle className="w-4 h-4 text-red-500 mx-auto" />

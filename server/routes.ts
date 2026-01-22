@@ -2434,39 +2434,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
-      // If not found in local catalog, try to search YouTube CMS directly
-      if (!platforms.youtube.found) {
-        try {
-          // Search YouTube CMS for COMPOSITION type assets matching title
-          const cmsResults = await searchCMSAssets(
-            {
-              query: title,
-              type: 'COMPOSITION',
-              iswc: iswc,
-              ownershipRestriction: 'MINE',
-            },
-            new Set() // empty set since we just want to search
-          );
+      // Search YouTube CMS for ALL assets matching title (not just owned)
+      // This helps discover if work exists in CMS even if claimed by others
+      try {
+        // Search YouTube CMS for COMPOSITION type assets matching title - search ALL assets
+        const cmsResults = await searchCMSAssets(
+          {
+            query: title,
+            type: 'COMPOSITION',
+            iswc: iswc,
+            ownershipRestriction: 'NONE', // Search ALL assets, not just owned
+          },
+          new Set() // empty set since we just want to search
+        );
+        
+        if (cmsResults && cmsResults.assets && cmsResults.assets.length > 0) {
+          // Find best match by title
+          const bestMatch = cmsResults.assets.find((a: CMSSearchResult) => 
+            a.title?.toLowerCase().trim() === title.toLowerCase().trim()
+          ) || cmsResults.assets[0];
           
-          if (cmsResults && cmsResults.assets && cmsResults.assets.length > 0) {
-            // Find best match by title
-            const bestMatch = cmsResults.assets.find((a: CMSSearchResult) => 
-              a.title?.toLowerCase().trim() === title.toLowerCase().trim()
-            ) || cmsResults.assets[0];
-            
-            platforms.youtube.found = true;
-            platforms.youtube.assetId = bestMatch.id;
-            (platforms.youtube as any).source = 'cms';
-            (platforms.youtube as any).ownership = bestMatch.ownership;
-          }
-        } catch (cmsError) {
-          console.log('YouTube CMS search failed:', cmsError);
-          // Continue with local catalog result
+          platforms.youtube.found = true;
+          platforms.youtube.assetId = bestMatch.id;
+          (platforms.youtube as any).source = 'cms';
+          (platforms.youtube as any).ownership = bestMatch.ownership;
+          // Check if we own this asset or if it's claimed by someone else
+          (platforms.youtube as any).inCatalog = !!matchingComp;
+          (platforms.youtube as any).ownedByOther = !matchingComp && !bestMatch.inCatalog;
         }
+      } catch (cmsError) {
+        console.log('YouTube CMS search failed:', cmsError);
+        // Continue with local catalog result if CMS search fails
       }
       
-      // Search MLC API if we have title/writers and not already verified
-      if (!platforms.mlc.found && title) {
+      // Always search MLC API to find works outside our catalog
+      if (title) {
         try {
           const { searchMLCByTitle } = await import("./mlc");
           const mlcResults = await searchMLCByTitle(title, writers);
