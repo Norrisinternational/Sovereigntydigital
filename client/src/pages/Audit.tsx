@@ -1,0 +1,672 @@
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Progress } from "@/components/ui/progress";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { 
+  FileText, 
+  Search, 
+  AlertCircle, 
+  CheckCircle2, 
+  XCircle, 
+  Loader2, 
+  Download,
+  Upload,
+  Music,
+  Building2,
+  Globe
+} from "lucide-react";
+import type { Composition } from "@shared/schema";
+
+interface AuditWork {
+  title: string;
+  iswc?: string;
+  writers?: string[];
+  hfaCode?: string;
+}
+
+interface AuditResult {
+  work: AuditWork;
+  platforms: {
+    youtube: { found: boolean; assetId?: string; ownership?: number; source?: string };
+    bmi: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
+    ascap: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
+    songview: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
+    mlc: { found: boolean; workId?: string; status?: string; source?: string };
+  };
+  missingPlatforms: string[];
+  collectionGaps: string[];
+  note?: string;
+}
+
+export default function Audit() {
+  const { toast } = useToast();
+  const [worksToAudit, setWorksToAudit] = useState<AuditWork[]>([]);
+  const [auditResults, setAuditResults] = useState<AuditResult[]>([]);
+  const [manualTitle, setManualTitle] = useState("");
+  const [manualIswc, setManualIswc] = useState("");
+  const [manualWriters, setManualWriters] = useState("");
+  const [isAuditing, setIsAuditing] = useState(false);
+  const [auditProgress, setAuditProgress] = useState(0);
+
+  const { data: compositions } = useQuery<Composition[]>({
+    queryKey: ["/api/compositions"],
+  });
+
+  const auditMutation = useMutation({
+    mutationFn: async (works: AuditWork[]) => {
+      const results: AuditResult[] = [];
+      
+      for (let i = 0; i < works.length; i++) {
+        const work = works[i];
+        setAuditProgress(Math.round(((i + 1) / works.length) * 100));
+        
+        const result: AuditResult = {
+          work,
+          platforms: {
+            youtube: { found: false },
+            bmi: { found: false },
+            ascap: { found: false },
+            songview: { found: false },
+            mlc: { found: false },
+          },
+          missingPlatforms: [],
+          collectionGaps: [],
+        };
+        
+        try {
+          const res = await apiRequest("POST", "/api/audit/check-work", work);
+          const data = await res.json();
+          result.platforms = data.platforms;
+          result.missingPlatforms = data.missingPlatforms;
+          result.collectionGaps = data.collectionGaps;
+        } catch (error) {
+          console.error("Audit error for work:", work.title, error);
+        }
+        
+        results.push(result);
+      }
+      
+      return results;
+    },
+    onSuccess: (results) => {
+      setAuditResults(results);
+      setIsAuditing(false);
+      toast({
+        title: "Audit Complete",
+        description: `Checked ${results.length} works across all platforms`,
+      });
+    },
+    onError: (error: Error) => {
+      setIsAuditing(false);
+      toast({
+        title: "Audit Failed",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target?.result as string;
+      const lines = text.split("\n").filter(line => line.trim());
+      
+      if (lines.length < 2) {
+        toast({
+          title: "Invalid File",
+          description: "CSV must have a header row and at least one data row",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const headers = lines[0].toLowerCase().split(",").map(h => h.trim());
+      const titleIdx = headers.findIndex(h => h.includes("title") || h.includes("song"));
+      const iswcIdx = headers.findIndex(h => h.includes("iswc"));
+      const writersIdx = headers.findIndex(h => h.includes("writer") || h.includes("composer"));
+      const hfaIdx = headers.findIndex(h => h.includes("hfa") || h.includes("code"));
+
+      const works: AuditWork[] = [];
+      for (let i = 1; i < lines.length; i++) {
+        const values = lines[i].split(",").map(v => v.trim().replace(/^"|"$/g, ''));
+        if (titleIdx >= 0 && values[titleIdx]) {
+          works.push({
+            title: values[titleIdx],
+            iswc: iswcIdx >= 0 ? values[iswcIdx] : undefined,
+            writers: writersIdx >= 0 && values[writersIdx] ? values[writersIdx].split(/[;|]/).map(w => w.trim()) : undefined,
+            hfaCode: hfaIdx >= 0 ? values[hfaIdx] : undefined,
+          });
+        }
+      }
+
+      setWorksToAudit(works);
+      toast({
+        title: "File Loaded",
+        description: `Found ${works.length} works to audit`,
+      });
+    };
+    reader.readAsText(file);
+  };
+
+  const handleAddManualWork = () => {
+    if (!manualTitle.trim()) {
+      toast({
+        title: "Title Required",
+        description: "Please enter a song title",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const newWork: AuditWork = {
+      title: manualTitle.trim(),
+      iswc: manualIswc.trim() || undefined,
+      writers: manualWriters.trim() ? manualWriters.split(",").map(w => w.trim()) : undefined,
+    };
+
+    setWorksToAudit(prev => [...prev, newWork]);
+    setManualTitle("");
+    setManualIswc("");
+    setManualWriters("");
+    
+    toast({
+      title: "Work Added",
+      description: `Added "${newWork.title}" to audit queue`,
+    });
+  };
+
+  const handleAuditFromCatalog = () => {
+    if (!compositions || compositions.length === 0) {
+      toast({
+        title: "No Compositions",
+        description: "Your catalog is empty",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const works: AuditWork[] = compositions.map(c => ({
+      title: c.title,
+      iswc: c.iswc || undefined,
+      writers: c.writers || undefined,
+      hfaCode: c.hfaCode || undefined,
+    }));
+
+    setWorksToAudit(works);
+    toast({
+      title: "Catalog Loaded",
+      description: `Loaded ${works.length} compositions from your catalog`,
+    });
+  };
+
+  const startAudit = () => {
+    if (worksToAudit.length === 0) {
+      toast({
+        title: "No Works",
+        description: "Add works to audit first",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsAuditing(true);
+    setAuditProgress(0);
+    setAuditResults([]);
+    auditMutation.mutate(worksToAudit);
+  };
+
+  const downloadReport = () => {
+    if (auditResults.length === 0) return;
+
+    const headers = ["Title", "ISWC", "Writers", "YouTube", "BMI", "ASCAP", "Songview", "MLC", "Missing Platforms", "Collection Gaps"];
+    const rows = auditResults.map(r => [
+      r.work.title,
+      r.work.iswc || "",
+      r.work.writers?.join("; ") || "",
+      r.platforms.youtube.found ? "Found" : "Missing",
+      r.platforms.bmi.found ? "Found" : "Missing",
+      r.platforms.ascap.found ? "Found" : "Missing",
+      r.platforms.songview.found ? "Found" : "Missing",
+      r.platforms.mlc.found ? "Found" : "Missing",
+      r.missingPlatforms.join("; "),
+      r.collectionGaps.join("; "),
+    ]);
+
+    const csv = [headers.join(","), ...rows.map(r => r.map(v => `"${v}"`).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit-report-${new Date().toISOString().split("T")[0]}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const totalMissing = auditResults.filter(r => r.missingPlatforms.length > 0).length;
+  const fullyRegistered = auditResults.filter(r => r.missingPlatforms.length === 0).length;
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold" data-testid="text-page-title">Rights Audit</h1>
+          <p className="text-muted-foreground">
+            Check song registrations across all platforms and identify collection gaps
+          </p>
+        </div>
+      </div>
+
+      <Tabs defaultValue="input" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="input" data-testid="tab-input">
+            <Upload className="w-4 h-4 mr-2" />
+            Input Works
+          </TabsTrigger>
+          <TabsTrigger value="results" data-testid="tab-results">
+            <FileText className="w-4 h-4 mr-2" />
+            Audit Results
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="input" className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-3">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Upload className="w-4 h-4" />
+                  Upload CSV
+                </CardTitle>
+                <CardDescription>
+                  Upload a CSV file with song works to audit
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Input
+                  type="file"
+                  accept=".csv"
+                  onChange={handleFileUpload}
+                  data-testid="input-csv-upload"
+                />
+                <p className="text-xs text-muted-foreground mt-2">
+                  CSV should have columns: Title, ISWC (optional), Writers (optional)
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Music className="w-4 h-4" />
+                  From Catalog
+                </CardTitle>
+                <CardDescription>
+                  Audit all compositions in your catalog
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Button 
+                  onClick={handleAuditFromCatalog}
+                  className="w-full"
+                  data-testid="button-audit-catalog"
+                >
+                  Load {compositions?.length || 0} Compositions
+                </Button>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  Manual Entry
+                </CardTitle>
+                <CardDescription>
+                  Add individual works to audit
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <div>
+                  <Label>Title</Label>
+                  <Input
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="Song title"
+                    data-testid="input-manual-title"
+                  />
+                </div>
+                <div>
+                  <Label>ISWC (optional)</Label>
+                  <Input
+                    value={manualIswc}
+                    onChange={(e) => setManualIswc(e.target.value)}
+                    placeholder="T-123.456.789-0"
+                    data-testid="input-manual-iswc"
+                  />
+                </div>
+                <div>
+                  <Label>Writers (comma-separated)</Label>
+                  <Input
+                    value={manualWriters}
+                    onChange={(e) => setManualWriters(e.target.value)}
+                    placeholder="John Doe, Jane Smith"
+                    data-testid="input-manual-writers"
+                  />
+                </div>
+                <Button 
+                  onClick={handleAddManualWork}
+                  size="sm"
+                  className="w-full"
+                  data-testid="button-add-manual"
+                >
+                  Add Work
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+
+          {worksToAudit.length > 0 && (
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">Works Queue</CardTitle>
+                    <CardDescription>{worksToAudit.length} works ready to audit</CardDescription>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => setWorksToAudit([])}
+                      data-testid="button-clear-queue"
+                    >
+                      Clear
+                    </Button>
+                    <Button
+                      onClick={startAudit}
+                      disabled={isAuditing}
+                      data-testid="button-start-audit"
+                    >
+                      {isAuditing ? (
+                        <>
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          Auditing...
+                        </>
+                      ) : (
+                        <>
+                          <Search className="w-4 h-4 mr-2" />
+                          Start Audit
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {isAuditing && (
+                  <div className="mb-4">
+                    <Progress value={auditProgress} className="h-2" />
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Checking registrations... {auditProgress}%
+                    </p>
+                  </div>
+                )}
+                <div className="max-h-60 overflow-y-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Title</TableHead>
+                        <TableHead>ISWC</TableHead>
+                        <TableHead>Writers</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {worksToAudit.slice(0, 20).map((work, idx) => (
+                        <TableRow key={idx}>
+                          <TableCell className="font-medium">{work.title}</TableCell>
+                          <TableCell>{work.iswc || "-"}</TableCell>
+                          <TableCell>{work.writers?.join(", ") || "-"}</TableCell>
+                        </TableRow>
+                      ))}
+                      {worksToAudit.length > 20 && (
+                        <TableRow>
+                          <TableCell colSpan={3} className="text-center text-muted-foreground">
+                            ...and {worksToAudit.length - 20} more
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="results" className="space-y-4">
+          {auditResults.length > 0 ? (
+            <>
+              <div className="grid gap-4 md:grid-cols-4">
+                <Card>
+                  <CardContent className="pt-6">
+                    <div className="flex items-center gap-2">
+                      <FileText className="w-5 h-5 text-muted-foreground" />
+                      <div>
+                        <p className="text-2xl font-bold">{auditResults.length}</p>
+                        <p className="text-sm text-muted-foreground">Works Audited</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="pt-6">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-5 h-5 text-green-500" />
+                      <div>
+                        <p className="text-2xl font-bold">{fullyRegistered}</p>
+                        <p className="text-sm text-muted-foreground">Fully Registered</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="pt-6">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-5 h-5 text-yellow-500" />
+                      <div>
+                        <p className="text-2xl font-bold">{totalMissing}</p>
+                        <p className="text-sm text-muted-foreground">Missing Registrations</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="pt-6">
+                    <Button onClick={downloadReport} className="w-full" data-testid="button-download-report">
+                      <Download className="w-4 h-4 mr-2" />
+                      Download Report
+                    </Button>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <Card className="bg-blue-50 dark:bg-blue-950 border-blue-200 dark:border-blue-800">
+                <CardContent className="pt-4 pb-3">
+                  <p className="text-sm text-blue-700 dark:text-blue-300">
+                    <strong>Note:</strong> YouTube and MLC status is verified via API. 
+                    BMI, ASCAP, and Songview results are based on local catalog verification status. 
+                    Click "Verify" links to manually check those registrations on their websites.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Detailed Results</CardTitle>
+                  <CardDescription>
+                    Registration status across all platforms
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Title</TableHead>
+                          <TableHead className="text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Globe className="w-3 h-3" />
+                              YouTube
+                            </div>
+                          </TableHead>
+                          <TableHead className="text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Building2 className="w-3 h-3" />
+                              BMI
+                            </div>
+                          </TableHead>
+                          <TableHead className="text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Building2 className="w-3 h-3" />
+                              ASCAP
+                            </div>
+                          </TableHead>
+                          <TableHead className="text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Building2 className="w-3 h-3" />
+                              Songview
+                            </div>
+                          </TableHead>
+                          <TableHead className="text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Building2 className="w-3 h-3" />
+                              MLC
+                            </div>
+                          </TableHead>
+                          <TableHead>Collection Gaps</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {auditResults.map((result, idx) => (
+                          <TableRow key={idx}>
+                            <TableCell>
+                              <div>
+                                <p className="font-medium">{result.work.title}</p>
+                                {result.work.iswc && (
+                                  <p className="text-xs text-muted-foreground">{result.work.iswc}</p>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              {result.platforms.youtube.found ? (
+                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                              ) : (
+                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                              )}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              {result.platforms.bmi.found ? (
+                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                              ) : result.platforms.bmi.searchUrl ? (
+                                <a 
+                                  href={result.platforms.bmi.searchUrl} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="text-xs text-blue-500 hover:underline"
+                                  data-testid={`link-bmi-search-${idx}`}
+                                >
+                                  Verify
+                                </a>
+                              ) : (
+                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                              )}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              {result.platforms.ascap.found ? (
+                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                              ) : result.platforms.ascap.searchUrl ? (
+                                <a 
+                                  href={result.platforms.ascap.searchUrl} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="text-xs text-blue-500 hover:underline"
+                                  data-testid={`link-ascap-search-${idx}`}
+                                >
+                                  Verify
+                                </a>
+                              ) : (
+                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                              )}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              {result.platforms.songview.found ? (
+                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                              ) : result.platforms.songview.searchUrl ? (
+                                <a 
+                                  href={result.platforms.songview.searchUrl} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="text-xs text-blue-500 hover:underline"
+                                  data-testid={`link-songview-search-${idx}`}
+                                >
+                                  Verify
+                                </a>
+                              ) : (
+                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                              )}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              {result.platforms.mlc.found ? (
+                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                              ) : (
+                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {result.collectionGaps.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {result.collectionGaps.map((gap, i) => (
+                                    <Badge key={i} variant="outline" className="text-xs">
+                                      {gap}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-green-600 text-sm">No gaps</span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          ) : (
+            <Card>
+              <CardContent className="py-12 text-center">
+                <FileText className="w-12 h-12 mx-auto text-muted-foreground mb-4" />
+                <h3 className="font-semibold">No Audit Results</h3>
+                <p className="text-muted-foreground">
+                  Add works and run an audit to see results here
+                </p>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

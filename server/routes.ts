@@ -810,11 +810,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Calculate totals for composition
       let totalMech = 0, totalPerf = 0, totalSync = 0;
-      for (const [, rights] of claimerRights) {
+      Array.from(claimerRights.values()).forEach(rights => {
         totalMech += rights.mechanical;
         totalPerf += rights.performance;
         totalSync += rights.sync;
-      }
+      });
       
       updates.mechanicalRights = totalMech;
       updates.performanceRights = totalPerf;
@@ -829,7 +829,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (claimerRights.size > 0) {
         await storage.deleteClaimersForComposition(composition.id);
         
-        for (const [name, rights] of claimerRights) {
+        const entries = Array.from(claimerRights.entries());
+        for (let i = 0; i < entries.length; i++) {
+          const [name, rights] = entries[i];
           const claimer = await storage.createClaimer({
             compositionId: composition.id,
             name,
@@ -2336,6 +2338,157 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("[Coinbase] Transfer error:", error);
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Audit endpoint - check work registration across all platforms
+  // Note: BMI/ASCAP don't have public APIs, so we check local catalog status + MLC API
+  app.post("/api/audit/check-work", async (req, res) => {
+    try {
+      const { z } = await import("zod");
+      const { getSongviewSearchUrl, getASCAPSearchUrl, getBMIRepertoireUrl } = await import("./songview");
+      
+      const workSchema = z.object({
+        title: z.string().min(1, "Title is required"),
+        iswc: z.string().optional(),
+        writers: z.array(z.string()).optional(),
+        hfaCode: z.string().optional(),
+      });
+      
+      const parsed = workSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message });
+      }
+      
+      const { title, iswc, writers, hfaCode } = parsed.data;
+      
+      // Initialize platform results with search URLs for manual verification
+      const platforms = {
+        youtube: { 
+          found: false, 
+          assetId: undefined as string | undefined,
+          source: 'catalog' as const,
+        },
+        bmi: { 
+          found: false, 
+          workId: undefined as string | undefined, 
+          status: undefined as string | undefined,
+          searchUrl: getBMIRepertoireUrl(title),
+          source: 'catalog' as const,
+        },
+        ascap: { 
+          found: false, 
+          workId: undefined as string | undefined, 
+          status: undefined as string | undefined,
+          searchUrl: getASCAPSearchUrl(title, writers?.[0]),
+          source: 'catalog' as const,
+        },
+        songview: { 
+          found: false, 
+          workId: undefined as string | undefined, 
+          status: undefined as string | undefined,
+          searchUrl: getSongviewSearchUrl(title, writers?.[0]),
+          source: 'catalog' as const,
+        },
+        mlc: { 
+          found: false, 
+          workId: undefined as string | undefined, 
+          status: undefined as string | undefined,
+          source: 'api' as const,
+        },
+      };
+      
+      const missingPlatforms: string[] = [];
+      const collectionGaps: string[] = [];
+      
+      // Check local catalog for YouTube/CMS match (by title or ISWC)
+      const compositions = await storage.searchAndFilterCompositions(null, null);
+      
+      // Better matching: check title similarity and ISWC
+      const matchingComp = compositions.find(c => {
+        const titleMatch = c.title.toLowerCase().trim() === title.toLowerCase().trim();
+        const iswcMatch = iswc && c.iswc && c.iswc === iswc;
+        return titleMatch || iswcMatch;
+      });
+      
+      if (matchingComp) {
+        platforms.youtube.found = true;
+        platforms.youtube.assetId = matchingComp.ytAssetId || undefined;
+        
+        // Check verification status from composition (previously verified)
+        if (matchingComp.bmiStatus === 'verified') {
+          platforms.bmi.found = true;
+          platforms.bmi.status = 'verified';
+        }
+        if (matchingComp.ascapStatus === 'verified') {
+          platforms.ascap.found = true;
+          platforms.ascap.status = 'verified';
+        }
+        if (matchingComp.songviewStatus === 'verified') {
+          platforms.songview.found = true;
+          platforms.songview.status = 'verified';
+        }
+        if (matchingComp.mlcStatus === 'verified') {
+          platforms.mlc.found = true;
+          platforms.mlc.status = 'verified';
+        }
+      }
+      
+      // Search MLC API if we have title/writers and not already verified
+      if (!platforms.mlc.found && title) {
+        try {
+          const { searchMLCByTitle } = await import("./mlc");
+          const mlcResults = await searchMLCByTitle(title, writers);
+          
+          // Better matching: check if any result matches by ISWC or exact title
+          const bestMatch = mlcResults.find(r => {
+            const iswcMatch = iswc && r.iswc === iswc;
+            const exactTitle = r.workTitle?.toLowerCase().trim() === title.toLowerCase().trim();
+            return iswcMatch || exactTitle;
+          }) || (mlcResults.length > 0 ? mlcResults[0] : null);
+          
+          if (bestMatch) {
+            platforms.mlc.found = true;
+            platforms.mlc.workId = bestMatch.mlcSongCode;
+            platforms.mlc.status = 'registered';
+          }
+        } catch (err) {
+          // MLC search failed, mark as not found
+          console.log('MLC search failed for:', title);
+        }
+      }
+      
+      // Determine missing platforms and collection gaps
+      if (!platforms.youtube.found) {
+        missingPlatforms.push('YouTube CMS');
+        collectionGaps.push('No YouTube sync licensing');
+      }
+      if (!platforms.bmi.found) {
+        missingPlatforms.push('BMI');
+        collectionGaps.push('No BMI performance royalties (verify manually)');
+      }
+      if (!platforms.ascap.found) {
+        missingPlatforms.push('ASCAP');
+        collectionGaps.push('No ASCAP performance royalties (verify manually)');
+      }
+      if (!platforms.songview.found) {
+        missingPlatforms.push('Songview');
+      }
+      if (!platforms.mlc.found) {
+        missingPlatforms.push('MLC');
+        collectionGaps.push('No MLC mechanical royalties');
+      }
+      
+      res.json({
+        work: { title, iswc, writers, hfaCode },
+        platforms,
+        missingPlatforms,
+        collectionGaps,
+        note: "BMI/ASCAP/Songview results are based on local catalog verification status. Use the provided search URLs for manual verification.",
+      });
+    } catch (error: any) {
+      console.error("Audit check error:", error);
+      res.status(500).json({ error: "Failed to audit work" });
     }
   });
 

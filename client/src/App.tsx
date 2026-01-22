@@ -15,6 +15,7 @@ import Integrations from "@/pages/Integrations";
 import Territories from "@/pages/Territories";
 import Settings from "@/pages/Settings";
 import Search from "@/pages/Search";
+import Audit from "@/pages/Audit";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -28,6 +29,7 @@ function Router() {
       <Route path="/integrations" component={Integrations} />
       <Route path="/territories" component={Territories} />
       <Route path="/settings" component={Settings} />
+      <Route path="/audit" component={Audit} />
       <Route component={NotFound} />
     </Switch>
   );
