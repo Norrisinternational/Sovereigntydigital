@@ -504,9 +504,8 @@ export default function Audit() {
               <Card className="bg-blue-50 dark:bg-blue-950 border-blue-200 dark:border-blue-800">
                 <CardContent className="pt-4 pb-3">
                   <p className="text-sm text-blue-700 dark:text-blue-300">
-                    <strong>Note:</strong> YouTube and MLC status is verified via API. 
-                    BMI, ASCAP, and Songview results are based on local catalog verification status. 
-                    Click "Verify" links to manually check those registrations on their websites.
+                    <strong>Live API Search:</strong> YouTube CMS and MLC are searched directly via their APIs. 
+                    BMI, ASCAP, and Songview require manual verification - click "Verify" links to check on their websites.
                   </p>
                 </CardContent>
               </Card>
@@ -570,7 +569,12 @@ export default function Audit() {
                             </TableCell>
                             <TableCell className="text-center">
                               {result.platforms.youtube.found ? (
-                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <CheckCircle2 className="w-4 h-4 text-green-500" />
+                                  {result.platforms.youtube.source === 'cms' && (
+                                    <span className="text-[10px] text-green-600 font-medium">API</span>
+                                  )}
+                                </div>
                               ) : (
                                 <XCircle className="w-4 h-4 text-red-500 mx-auto" />
                               )}
@@ -628,7 +632,12 @@ export default function Audit() {
                             </TableCell>
                             <TableCell className="text-center">
                               {result.platforms.mlc.found ? (
-                                <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <CheckCircle2 className="w-4 h-4 text-green-500" />
+                                  {result.platforms.mlc.source === 'api' && (
+                                    <span className="text-[10px] text-green-600 font-medium">API</span>
+                                  )}
+                                </div>
                               ) : (
                                 <XCircle className="w-4 h-4 text-red-500 mx-auto" />
                               )}
