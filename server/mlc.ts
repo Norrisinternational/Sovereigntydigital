@@ -204,6 +204,12 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
     console.log('MLC search response status:', response.status);
     console.log('MLC search response body:', responseText.substring(0, 500));
 
+    // Handle 204 No Content (no results found)
+    if (response.status === 204 || !responseText || responseText.trim() === '') {
+      console.log('MLC search returned no results (204 No Content or empty body)');
+      return [];
+    }
+    
     if (response.ok) {
       try {
         const results: MLCWorkSearchResult[] = JSON.parse(responseText);
