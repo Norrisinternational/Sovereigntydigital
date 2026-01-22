@@ -165,17 +165,14 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
       return [];
     }
 
-    // MLC API requires both title and at least one writer for search
-    // If no writers provided, we can't perform a search
-    if (!writers || writers.length === 0) {
-      console.log('MLC API requires at least one writer for search. Skipping search.');
-      return [];
-    }
-
-    // Build search body - MLC requires both title and writers
-    const searchQuery: { title: string; writers: { writerFirstName?: string; writerLastName?: string }[] } = {
+    // Build search body - MLC requires title, writers are optional but help narrow results
+    const searchQuery: { title: string; writers?: { writerFirstName?: string; writerLastName?: string }[] } = {
       title: title,
-      writers: writers.map(name => {
+    };
+    
+    // Add writers if provided
+    if (writers && writers.length > 0) {
+      searchQuery.writers = writers.map(name => {
         const parts = name.trim().split(/\s+/);
         if (parts.length === 1) {
           return { writerLastName: parts[0] };
@@ -184,10 +181,10 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
           writerFirstName: parts[0],
           writerLastName: parts.slice(1).join(' '),
         };
-      }),
-    };
+      });
+    }
 
-    console.log(`Searching MLC for: "${title}" with writers: ${writers.join(', ')}`);
+    console.log(`Searching MLC for: "${title}" with writers: ${writers?.join(', ') || 'none'}`);
 
     // Use idToken as the Bearer token (per MLC API documentation)
     const requestBody = JSON.stringify(searchQuery);

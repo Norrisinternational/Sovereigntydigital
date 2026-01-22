@@ -2404,9 +2404,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // First check local catalog for YouTube/CMS match (by title or ISWC)
       const compositions = await storage.searchAndFilterCompositions(null, null);
       
-      // Better matching: check title similarity and ISWC
+      // Better matching: check title similarity (partial match) and ISWC
+      const searchTitle = title.toLowerCase().trim();
       const matchingComp = compositions.find(c => {
-        const titleMatch = c.title.toLowerCase().trim() === title.toLowerCase().trim();
+        const catalogTitle = c.title.toLowerCase().trim();
+        // Check for exact match, contains match, or starts-with match
+        const titleMatch = catalogTitle === searchTitle || 
+                          catalogTitle.includes(searchTitle) || 
+                          catalogTitle.startsWith(searchTitle) ||
+                          searchTitle.includes(catalogTitle);
         const iswcMatch = iswc && c.iswc && c.iswc === iswc;
         return titleMatch || iswcMatch;
       });
