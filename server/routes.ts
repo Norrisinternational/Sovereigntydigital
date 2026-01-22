@@ -2401,7 +2401,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const missingPlatforms: string[] = [];
       const collectionGaps: string[] = [];
       
-      // Check local catalog for YouTube/CMS match (by title or ISWC)
+      // First check local catalog for YouTube/CMS match (by title or ISWC)
       const compositions = await storage.searchAndFilterCompositions(null, null);
       
       // Better matching: check title similarity and ISWC
@@ -2431,6 +2431,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (matchingComp.mlcStatus === 'verified') {
           platforms.mlc.found = true;
           platforms.mlc.status = 'verified';
+        }
+      }
+      
+      // If not found in local catalog, try to search YouTube CMS directly
+      if (!platforms.youtube.found) {
+        try {
+          // Search YouTube CMS for COMPOSITION type assets matching title
+          const cmsResults = await searchCMSAssets(
+            {
+              query: title,
+              type: 'COMPOSITION',
+              iswc: iswc,
+              ownershipRestriction: 'MINE',
+            },
+            new Set() // empty set since we just want to search
+          );
+          
+          if (cmsResults && cmsResults.assets && cmsResults.assets.length > 0) {
+            // Find best match by title
+            const bestMatch = cmsResults.assets.find((a: CMSSearchResult) => 
+              a.title?.toLowerCase().trim() === title.toLowerCase().trim()
+            ) || cmsResults.assets[0];
+            
+            platforms.youtube.found = true;
+            platforms.youtube.assetId = bestMatch.id;
+            (platforms.youtube as any).source = 'cms';
+            (platforms.youtube as any).ownership = bestMatch.ownership;
+          }
+        } catch (cmsError) {
+          console.log('YouTube CMS search failed:', cmsError);
+          // Continue with local catalog result
         }
       }
       
