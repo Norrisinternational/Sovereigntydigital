@@ -324,7 +324,7 @@ function extractAssetMetadata(asset: any): CMSAsset {
 const SUPPORTED_ASSET_TYPES = ['composition', 'sound_recording', 'music_video', 'web', 'movie', 'tv_episode', 'art_track_video'];
 
 export async function fetchAllCMSAssets(
-  maxResults: number = 500, 
+  maxResults: number = 5000, 
   assetTypes: string[] = SUPPORTED_ASSET_TYPES
 ): Promise<CMSAsset[]> {
   try {
@@ -563,8 +563,7 @@ export interface CMSSearchParams {
   iswc?: string; // Search by ISWC
   artist?: string; // Search by artist name using metadataSearchFields
   ownershipRestriction?: 'MINE' | 'NONE'; // MINE = my assets, NONE = all assets
-  page?: number;
-  pageSize?: number;
+  maxResults?: number; // Maximum total results to fetch across all pages (default: 500, max: 2000)
 }
 
 // Search CMS assets with filtering and mark which are in local catalog
@@ -575,7 +574,7 @@ export interface CMSSearchParams {
 export async function searchCMSAssets(
   params: CMSSearchParams,
   localAssetIds: Set<string> // Set of ytAssetId values already in catalog
-): Promise<{ assets: CMSSearchResult[]; total: number; nextPageToken?: string }> {
+): Promise<{ assets: CMSSearchResult[]; total: number }> {
   try {
     const contentOwner = await getContentOwner();
     if (!contentOwner) {
@@ -584,79 +583,116 @@ export async function searchCMSAssets(
     }
 
     const accessToken = await getYouTubePartnerAccessToken();
-    const pageSize = params.pageSize || 50;
+    const pageSize = 50; // API max per page
+    const maxResults = params.maxResults || 500; // Max total results to fetch
     
-    // Build the search URL with YouTube Partner API's native parameters
-    const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
-    searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-    searchUrl.searchParams.append('pageSize', String(pageSize));
-    
-    // Ownership restriction: MINE (default) or NONE (all assets)
-    if (params.ownershipRestriction) {
-      searchUrl.searchParams.append('ownershipRestriction', params.ownershipRestriction);
-    }
-    
-    // Use native q parameter for text search
-    // API searches across id, type, customId, actor, album, director, isrc, tmsId, etc.
-    if (params.query) {
-      searchUrl.searchParams.append('q', params.query);
-    }
-    
-    // Add type filter if specified (e.g., SOUND_RECORDING, COMPOSITION, MUSIC_VIDEO)
-    if (params.type && params.type !== 'all') {
-      searchUrl.searchParams.append('type', params.type.toUpperCase());
-    }
-    
-    // Build metadataSearchFields for specific field searches
-    const metadataFields: string[] = [];
-    if (params.isrc) {
-      metadataFields.push(`isrc:${params.isrc}`);
-    }
-    if (params.iswc) {
-      metadataFields.push(`iswc:${params.iswc}`);
-    }
-    if (params.artist) {
-      metadataFields.push(`artist:${params.artist}`);
-    }
-    if (metadataFields.length > 0) {
-      searchUrl.searchParams.append('metadataSearchFields', metadataFields.join(','));
-    }
+    // Build the base search URL with YouTube Partner API's native parameters
+    const buildSearchUrl = (pageToken?: string) => {
+      const searchUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assetSearch');
+      searchUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      searchUrl.searchParams.append('pageSize', String(pageSize));
+      
+      if (pageToken) {
+        searchUrl.searchParams.append('pageToken', pageToken);
+      }
+      
+      // Ownership restriction: MINE (default) or NONE (all assets)
+      if (params.ownershipRestriction) {
+        searchUrl.searchParams.append('ownershipRestriction', params.ownershipRestriction);
+      }
+      
+      // Use native q parameter for text search
+      if (params.query) {
+        searchUrl.searchParams.append('q', params.query);
+      }
+      
+      // Add type filter if specified
+      if (params.type && params.type !== 'all') {
+        searchUrl.searchParams.append('type', params.type.toUpperCase());
+      }
+      
+      // Build metadataSearchFields for specific field searches
+      const metadataFields: string[] = [];
+      if (params.isrc) {
+        metadataFields.push(`isrc:${params.isrc}`);
+      }
+      if (params.iswc) {
+        metadataFields.push(`iswc:${params.iswc}`);
+      }
+      if (params.artist) {
+        metadataFields.push(`artist:${params.artist}`);
+      }
+      if (metadataFields.length > 0) {
+        searchUrl.searchParams.append('metadataSearchFields', metadataFields.join(','));
+      }
+      
+      return searchUrl;
+    };
 
-    console.log('CMS Search URL:', searchUrl.toString().replace(accessToken, '[TOKEN]'));
+    // Step 1: Fetch ALL pages of search results
+    let allAssetIds: string[] = [];
+    let nextPageToken: string | undefined = undefined;
+    let pageCount = 0;
+    let totalResults = 0;
 
-    // Step 1: Search assets
-    const searchResponse = await fetch(searchUrl.toString(), {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Accept': 'application/json',
-      },
-    });
+    console.log('CMS Search URL:', buildSearchUrl().toString());
 
-    if (!searchResponse.ok) {
-      const errorText = await searchResponse.text();
-      console.error('CMS search error:', searchResponse.status, errorText);
+    do {
+      const searchUrl = buildSearchUrl(nextPageToken);
+      
+      const searchResponse = await fetch(searchUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+
+      if (!searchResponse.ok) {
+        const errorText = await searchResponse.text();
+        console.error('CMS search error:', searchResponse.status, errorText);
+        break;
+      }
+
+      const searchData = await searchResponse.json();
+      const searchResults = searchData.items || [];
+      pageCount++;
+      
+      if (searchData.pageInfo?.totalResults) {
+        totalResults = searchData.pageInfo.totalResults;
+      }
+      
+      if (searchResults.length === 0) break;
+      
+      const assetIds = searchResults.map((item: any) => item.id);
+      allAssetIds.push(...assetIds);
+      
+      console.log(`CMS Search page ${pageCount}: Found ${searchResults.length} assets (total so far: ${allAssetIds.length})`);
+      
+      nextPageToken = searchData.nextPageToken;
+      
+      // Stop if we've reached maxResults
+      if (allAssetIds.length >= maxResults) {
+        allAssetIds = allAssetIds.slice(0, maxResults);
+        console.log(`CMS Search: Reached max results limit (${maxResults})`);
+        break;
+      }
+      
+    } while (nextPageToken);
+
+    if (allAssetIds.length === 0) {
+      console.log('CMS Search: No results found');
       return { assets: [], total: 0 };
     }
 
-    const searchData = await searchResponse.json();
-    const searchResults = searchData.items || [];
-    
-    if (searchResults.length === 0) {
-      console.log('CMS Search: No results found');
-      return { assets: [], total: 0, nextPageToken: searchData.nextPageToken };
-    }
-
-    // Get asset IDs for this page
-    const assetIds = searchResults.map((item: any) => item.id);
-    console.log(`CMS Search: Found ${assetIds.length} assets, fetching details in batches...`);
+    console.log(`CMS Search: Found ${allAssetIds.length} total assets across ${pageCount} pages, fetching details...`);
 
     // Step 2: Fetch full details with metadata and ownership (batch in groups of 50)
     const BATCH_SIZE = 50;
     const detailedAssets: any[] = [];
     
-    for (let i = 0; i < assetIds.length; i += BATCH_SIZE) {
-      const batchIds = assetIds.slice(i, i + BATCH_SIZE);
-      console.log(`Fetching asset batch ${Math.floor(i/BATCH_SIZE) + 1}/${Math.ceil(assetIds.length/BATCH_SIZE)} (${batchIds.length} assets)`);
+    for (let i = 0; i < allAssetIds.length; i += BATCH_SIZE) {
+      const batchIds = allAssetIds.slice(i, i + BATCH_SIZE);
+      console.log(`Fetching asset batch ${Math.floor(i/BATCH_SIZE) + 1}/${Math.ceil(allAssetIds.length/BATCH_SIZE)} (${batchIds.length} assets)`);
       
       const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
       detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
@@ -725,8 +761,7 @@ export async function searchCMSAssets(
 
     return {
       assets: results,
-      total: searchData.pageInfo?.totalResults || results.length,
-      nextPageToken: searchData.nextPageToken,
+      total: totalResults || results.length,
     };
   } catch (error: any) {
     console.error('Error searching CMS assets:', error.message);

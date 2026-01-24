@@ -159,7 +159,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/youtube/search", async (req, res) => {
     try {
-      const { query, type, isrc, iswc, artist, ownership, pageSize } = req.query;
+      const { query, type, isrc, iswc, artist, ownership, maxResults } = req.query;
       
       // Get all local compositions to determine which assets are already in catalog
       const compositions = await storage.searchAndFilterCompositions(null, null);
@@ -182,6 +182,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ownership === 'NONE' ? 'NONE' : 
         ownership === 'MINE' ? 'MINE' : undefined;
       
+      // Parse maxResults - default 500, max 2000 to prevent API quota exhaustion
+      const parsedMaxResults = maxResults ? Math.min(parseInt(String(maxResults), 10), 2000) : 500;
+      
       const searchParams = {
         query: query && typeof query === 'string' ? query : undefined,
         type: type && typeof type === 'string' ? type : undefined,
@@ -189,7 +192,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         iswc: iswc && typeof iswc === 'string' ? iswc : undefined,
         artist: artist && typeof artist === 'string' ? artist : undefined,
         ownershipRestriction,
-        pageSize: pageSize ? parseInt(String(pageSize), 10) : 50, // API max is 50 per page
+        maxResults: parsedMaxResults,
       };
       
       const results = await searchCMSAssets(searchParams, localAssetIds);
@@ -208,7 +211,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         total: results.total,
         inCatalogCount: enrichedAssets.filter(a => a.inCatalog).length,
         notInCatalogCount: enrichedAssets.filter(a => !a.inCatalog).length,
-        nextPageToken: results.nextPageToken,
       });
     } catch (error: any) {
       console.error('YouTube search error:', error.message);
@@ -350,7 +352,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/youtube/sync-enhanced", async (req, res) => {
     try {
       console.log('=== Starting Enhanced YouTube CMS Sync ===');
-      const maxResults = req.body.maxResults || 500;
+      const maxResults = req.body.maxResults || 5000;
       // Include all known asset types by default
       const assetTypes = req.body.assetTypes || ['composition', 'sound_recording', 'music_video', 'web', 'movie', 'tv_episode', 'art_track_video'];
       
@@ -447,7 +449,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/youtube/sync", async (req, res) => {
     try {
       console.log('=== Starting YouTube Sync ===');
-      const maxResults = req.body.maxResults || 500;
+      const maxResults = req.body.maxResults || 5000;
       const videos = await fetchCMSAssets(maxResults);
       console.log(`Retrieved ${videos.length} assets/videos from YouTube`);
       
