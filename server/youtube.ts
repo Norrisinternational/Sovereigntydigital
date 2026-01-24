@@ -545,6 +545,16 @@ export async function fetchVideoDetails(videoId: string) {
   return response.data.items?.[0] || null;
 }
 
+// Ownership details for a specific right type
+export interface RightTypeOwnership {
+  totalRatio: number; // Total percentage claimed (sum of all owners)
+  owners: {
+    name: string;
+    ratio: number;
+    territories?: string[];
+  }[];
+}
+
 // Search interface for CMS assets
 export interface CMSSearchResult extends CMSAsset {
   inCatalog: boolean; // Whether asset is already in local database
@@ -554,6 +564,10 @@ export interface CMSSearchResult extends CMSAsset {
     owner?: string;
     ratio?: number;
   };
+  // Detailed ownership by right type
+  mechanicalRights?: RightTypeOwnership;
+  performanceRights?: RightTypeOwnership;
+  syncRights?: RightTypeOwnership;
 }
 
 export interface CMSSearchParams {
@@ -732,7 +746,37 @@ export async function searchCMSAssets(
       
       // Extract ownership info from API response
       let ownership: CMSSearchResult['ownership'];
+      let mechanicalRights: CMSSearchResult['mechanicalRights'];
+      let performanceRights: CMSSearchResult['performanceRights'];
+      let syncRights: CMSSearchResult['syncRights'];
+      
+      // Helper to extract ownership for a specific right type
+      const extractRightTypeOwnership = (ownershipData: any): RightTypeOwnership | undefined => {
+        if (!ownershipData) return undefined;
+        
+        const ownershipArray = Array.isArray(ownershipData) ? ownershipData : [ownershipData];
+        if (ownershipArray.length === 0) return undefined;
+        
+        const owners: RightTypeOwnership['owners'] = [];
+        let totalRatio = 0;
+        
+        for (const entry of ownershipArray) {
+          if (entry?.owner && entry?.ratio !== undefined) {
+            owners.push({
+              name: entry.owner,
+              ratio: entry.ratio,
+              territories: entry.territories,
+            });
+            totalRatio += entry.ratio;
+          }
+        }
+        
+        if (owners.length === 0) return undefined;
+        return { totalRatio, owners };
+      };
+      
       if (asset.ownership) {
+        // Extract general ownership for backward compatibility
         const ownershipData = asset.ownership.general || asset.ownership;
         if (Array.isArray(ownershipData)) {
           const firstOwnership = ownershipData[0];
@@ -748,12 +792,20 @@ export async function searchCMSAssets(
             ratio: ownershipData.ratio,
           };
         }
+        
+        // Extract detailed ownership by right type
+        mechanicalRights = extractRightTypeOwnership(asset.ownership.mechanical);
+        performanceRights = extractRightTypeOwnership(asset.ownership.performance);
+        syncRights = extractRightTypeOwnership(asset.ownership.synchronization);
       }
       
       results.push({
         ...extractedAsset,
         inCatalog,
         ownership,
+        mechanicalRights,
+        performanceRights,
+        syncRights,
       });
     }
 

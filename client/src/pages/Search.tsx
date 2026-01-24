@@ -11,6 +11,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Search as SearchIcon, Plus, Check, Music2, FileAudio, Globe, MapPin, DollarSign, Users } from "lucide-react";
 import { useLocation } from "wouter";
 
+interface RightTypeOwnership {
+  totalRatio: number;
+  owners: {
+    name: string;
+    ratio: number;
+    territories?: string[];
+  }[];
+}
+
 interface CMSSearchResult {
   id: string;
   type: string;
@@ -33,6 +42,9 @@ interface CMSSearchResult {
     owner?: string;
     ratio?: number;
   };
+  mechanicalRights?: RightTypeOwnership;
+  performanceRights?: RightTypeOwnership;
+  syncRights?: RightTypeOwnership;
 }
 
 interface SearchResponse {
@@ -358,33 +370,81 @@ export default function Search() {
                               <TabsContent value="rights" className="mt-2">
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                   <div className="p-3 rounded-md bg-muted/50">
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <DollarSign className="h-4 w-4 text-primary" />
-                                      <span className="font-medium text-sm">Mechanical</span>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <div className="flex items-center gap-2">
+                                        <DollarSign className="h-4 w-4 text-primary" />
+                                        <span className="font-medium text-sm">Mechanical</span>
+                                      </div>
+                                      {asset.mechanicalRights && (
+                                        <Badge variant={asset.mechanicalRights.totalRatio === 100 ? "default" : asset.mechanicalRights.totalRatio > 100 ? "destructive" : "secondary"}>
+                                          {asset.mechanicalRights.totalRatio}%
+                                        </Badge>
+                                      )}
                                     </div>
-                                    <p className="text-xs text-muted-foreground">
-                                      {asset.ownership?.ratio ? `${asset.ownership.ratio}% claimed` : 'Pending verification'}
-                                    </p>
+                                    {asset.mechanicalRights ? (
+                                      <div className="text-xs text-muted-foreground space-y-0.5">
+                                        {asset.mechanicalRights.owners.slice(0, 3).map((owner, i) => (
+                                          <div key={i}>{owner.name}: {owner.ratio}%</div>
+                                        ))}
+                                        {asset.mechanicalRights.owners.length > 3 && (
+                                          <div>+{asset.mechanicalRights.owners.length - 3} more</div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <p className="text-xs text-muted-foreground">No claims</p>
+                                    )}
                                   </div>
                                   
                                   <div className="p-3 rounded-md bg-muted/50">
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <Music2 className="h-4 w-4 text-primary" />
-                                      <span className="font-medium text-sm">Performance</span>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <div className="flex items-center gap-2">
+                                        <Music2 className="h-4 w-4 text-primary" />
+                                        <span className="font-medium text-sm">Performance</span>
+                                      </div>
+                                      {asset.performanceRights && (
+                                        <Badge variant={asset.performanceRights.totalRatio === 100 ? "default" : asset.performanceRights.totalRatio > 100 ? "destructive" : "secondary"}>
+                                          {asset.performanceRights.totalRatio}%
+                                        </Badge>
+                                      )}
                                     </div>
-                                    <p className="text-xs text-muted-foreground">
-                                      {asset.inCatalog ? 'Check PRO status' : 'Import to verify'}
-                                    </p>
+                                    {asset.performanceRights ? (
+                                      <div className="text-xs text-muted-foreground space-y-0.5">
+                                        {asset.performanceRights.owners.slice(0, 3).map((owner, i) => (
+                                          <div key={i}>{owner.name}: {owner.ratio}%</div>
+                                        ))}
+                                        {asset.performanceRights.owners.length > 3 && (
+                                          <div>+{asset.performanceRights.owners.length - 3} more</div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <p className="text-xs text-muted-foreground">No claims</p>
+                                    )}
                                   </div>
                                   
                                   <div className="p-3 rounded-md bg-muted/50">
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <FileAudio className="h-4 w-4 text-primary" />
-                                      <span className="font-medium text-sm">Sync</span>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <div className="flex items-center gap-2">
+                                        <FileAudio className="h-4 w-4 text-primary" />
+                                        <span className="font-medium text-sm">Sync</span>
+                                      </div>
+                                      {asset.syncRights && (
+                                        <Badge variant={asset.syncRights.totalRatio === 100 ? "default" : asset.syncRights.totalRatio > 100 ? "destructive" : "secondary"}>
+                                          {asset.syncRights.totalRatio}%
+                                        </Badge>
+                                      )}
                                     </div>
-                                    <p className="text-xs text-muted-foreground">
-                                      {asset.type === 'sound_recording' ? 'Master rights apply' : 'Composition sync'}
-                                    </p>
+                                    {asset.syncRights ? (
+                                      <div className="text-xs text-muted-foreground space-y-0.5">
+                                        {asset.syncRights.owners.slice(0, 3).map((owner, i) => (
+                                          <div key={i}>{owner.name}: {owner.ratio}%</div>
+                                        ))}
+                                        {asset.syncRights.owners.length > 3 && (
+                                          <div>+{asset.syncRights.owners.length - 3} more</div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <p className="text-xs text-muted-foreground">No claims</p>
+                                    )}
                                   </div>
                                 </div>
                               </TabsContent>
