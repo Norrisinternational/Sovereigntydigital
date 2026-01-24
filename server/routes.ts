@@ -374,12 +374,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
       for (const asset of cmsAssets) {
         const existing = await storage.getCompositionByYtAssetId(asset.id);
         if (!existing) {
-          // For real CMS data, start with 0% claims (to be filled in by user/MLC lookup)
-          const mechanicalRights = 0;
-          const performanceRights = 0;
-          const synchronizationRights = 0;
+          // Calculate total rights from CMS ownership data with general fallback
+          const calcTotalRights = (entries?: { owner: string; ratio: number }[]) => 
+            entries?.reduce((sum, e) => sum + e.ratio, 0) || 0;
           
-          const ownershipStatus = 'insufficient'; // Needs claim data
+          // Use general ownership as fallback when specific types are missing
+          const generalRights = calcTotalRights(asset.ownershipData?.general);
+          const mechanicalRights = calcTotalRights(asset.ownershipData?.mechanical) || generalRights;
+          const performanceRights = calcTotalRights(asset.ownershipData?.performance) || generalRights;
+          const synchronizationRights = calcTotalRights(asset.ownershipData?.synchronization) || generalRights;
+          
+          // Determine ownership status based on rights totals
+          let ownershipStatus = 'insufficient';
+          const hasConflict = mechanicalRights > 100 || performanceRights > 100 || synchronizationRights > 100;
+          const isComplete = mechanicalRights === 100 && performanceRights === 100 && synchronizationRights === 100;
+          
+          if (hasConflict) {
+            ownershipStatus = 'conflict';
+          } else if (isComplete) {
+            ownershipStatus = 'complete';
+          }
           
           // Use writers from CMS metadata if available
           const writers = asset.writers && asset.writers.length > 0 ? asset.writers : null;
@@ -396,7 +410,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
             ownershipStatus,
           });
           
+          // Create claimers from CMS ownership data
+          const ownerMap = new Map<string, { mechanical: number; performance: number; sync: number }>();
+          
+          // Aggregate ownership by owner name
+          const addOwnership = (entries: { owner: string; ratio: number }[] | undefined, type: 'mechanical' | 'performance' | 'sync') => {
+            if (!entries) return;
+            for (const entry of entries) {
+              const existing = ownerMap.get(entry.owner) || { mechanical: 0, performance: 0, sync: 0 };
+              existing[type] += entry.ratio;
+              ownerMap.set(entry.owner, existing);
+            }
+          };
+          
+          // Use general as fallback when specific types are missing
+          const hasMechanical = asset.ownershipData?.mechanical && asset.ownershipData.mechanical.length > 0;
+          const hasPerformance = asset.ownershipData?.performance && asset.ownershipData.performance.length > 0;
+          const hasSync = asset.ownershipData?.synchronization && asset.ownershipData.synchronization.length > 0;
+          const hasGeneral = asset.ownershipData?.general && asset.ownershipData.general.length > 0;
+          
+          addOwnership(hasMechanical ? asset.ownershipData?.mechanical : (hasGeneral ? asset.ownershipData?.general : undefined), 'mechanical');
+          addOwnership(hasPerformance ? asset.ownershipData?.performance : (hasGeneral ? asset.ownershipData?.general : undefined), 'performance');
+          addOwnership(hasSync ? asset.ownershipData?.synchronization : (hasGeneral ? asset.ownershipData?.general : undefined), 'sync');
+          
+          // Create claimer records
+          const ownerEntries = Array.from(ownerMap.entries());
+          for (const [ownerName, rights] of ownerEntries) {
+            await storage.createClaimer({
+              compositionId: composition.id,
+              name: ownerName,
+              mechanicalRights: rights.mechanical || null,
+              performanceRights: rights.performance || null,
+              synchronizationRights: rights.sync || null,
+            });
+          }
+          
           console.log(`✓ Created: ${composition.title} (${asset.type})`);
+          console.log(`    Rights: Mech ${mechanicalRights}%, Perf ${performanceRights}%, Sync ${synchronizationRights}%`);
+          if (ownerMap.size > 0) console.log(`    Claimers: ${Array.from(ownerMap.keys()).join(', ')}`);
           if (asset.iswc) console.log(`    ISWC: ${asset.iswc}`);
           if (asset.isrc) console.log(`    ISRC: ${asset.isrc}`);
           
@@ -410,11 +461,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
           
           byType[asset.type] = (byType[asset.type] || 0) + 1;
           
-          // Create alert for new asset needing ownership data
+          // Create alert based on ownership status
+          const alertType = ownershipStatus === 'conflict' ? 'error' : ownershipStatus === 'complete' ? 'success' : 'info';
+          const alertMsg = ownershipStatus === 'conflict' 
+            ? `Ownership conflict detected in "${asset.title}" - over 100% claimed`
+            : ownershipStatus === 'complete'
+            ? `"${asset.title}" synced with complete ownership data`
+            : `New ${asset.type.toLowerCase().replace('_', ' ')} synced: "${asset.title}" - needs ownership verification`;
+          
           await storage.createAlert({
             compositionId: composition.id,
-            type: 'info',
-            message: `New ${asset.type.toLowerCase().replace('_', ' ')} synced: "${asset.title}" - needs ownership verification`,
+            type: alertType,
+            message: alertMsg,
           });
         }
       }

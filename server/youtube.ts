@@ -162,6 +162,14 @@ export interface YouTubeVideo {
   thumbnailUrl?: string;
 }
 
+// Ownership by right type for CMS assets
+export interface CMSOwnershipByType {
+  mechanical?: { owner: string; ratio: number; territories?: string[] }[];
+  performance?: { owner: string; ratio: number; territories?: string[] }[];
+  synchronization?: { owner: string; ratio: number; territories?: string[] }[];
+  general?: { owner: string; ratio: number; territories?: string[] }[];
+}
+
 export interface CMSAsset {
   id: string;
   type: 'COMPOSITION' | 'SOUND_RECORDING' | 'MUSIC_VIDEO' | 'WEB' | 'MOVIE' | 'TV_EPISODE' | 'OTHER';
@@ -178,6 +186,8 @@ export interface CMSAsset {
   releaseDate?: string;
   territory?: string[];
   metadata?: any;
+  // Ownership data from CMS
+  ownershipData?: CMSOwnershipByType;
 }
 
 export interface ContentOwnerInfo {
@@ -295,6 +305,38 @@ function extractAssetMetadata(asset: any): CMSAsset {
     }
   }
 
+  // Extract ownership data from CMS response
+  let ownershipData: CMSOwnershipByType | undefined;
+  if (asset.ownership) {
+    ownershipData = {};
+    
+    // Helper to extract ownership entries
+    const extractOwnership = (data: any): { owner: string; ratio: number; territories?: string[] }[] => {
+      if (!data) return [];
+      const arr = Array.isArray(data) ? data : [data];
+      return arr
+        .filter((e: any) => e?.owner && e?.ratio !== undefined)
+        .map((e: any) => ({
+          owner: e.owner,
+          ratio: e.ratio,
+          territories: e.territories,
+        }));
+    };
+    
+    if (asset.ownership.mechanical) {
+      ownershipData.mechanical = extractOwnership(asset.ownership.mechanical);
+    }
+    if (asset.ownership.performance) {
+      ownershipData.performance = extractOwnership(asset.ownership.performance);
+    }
+    if (asset.ownership.synchronization) {
+      ownershipData.synchronization = extractOwnership(asset.ownership.synchronization);
+    }
+    if (asset.ownership.general) {
+      ownershipData.general = extractOwnership(asset.ownership.general);
+    }
+  }
+
   return {
     id: asset.id,
     type: assetType,
@@ -310,6 +352,7 @@ function extractAssetMetadata(asset: any): CMSAsset {
     album: metadata.album || undefined,
     releaseDate,
     territory: asset.territory || undefined,
+    ownershipData,
     metadata: {
       ownershipConflicts: asset.ownershipConflicts,
       status: asset.status,
