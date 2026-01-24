@@ -475,9 +475,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
             message: alertMsg,
           });
         } else {
-          // UPDATE existing compositions with ownership data if they have 0% or null
-          const needsUpdate = (existing.mechanicalRights === 0 || existing.mechanicalRights === null) && 
-                              (existing.performanceRights === 0 || existing.performanceRights === null) && 
+          // UPDATE existing compositions with ownership data if ANY right is 0% or null
+          const needsUpdate = (existing.mechanicalRights === 0 || existing.mechanicalRights === null) || 
+                              (existing.performanceRights === 0 || existing.performanceRights === null) || 
                               (existing.synchronizationRights === 0 || existing.synchronizationRights === null);
           
           if (needsUpdate && asset.ownershipData) {
