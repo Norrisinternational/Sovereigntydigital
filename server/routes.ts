@@ -1703,11 +1703,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const batchIds = assets.map((a: any) => a.id);
         
         if (batchIds.length > 0) {
-          // Fetch details for this batch
+          // Fetch details for this batch including ownership data
           const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
           detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
           detailsUrl.searchParams.append('id', batchIds.join(','));
           detailsUrl.searchParams.append('fetchMetadata', 'effective');
+          detailsUrl.searchParams.append('fetchOwnership', 'effective');
           
           const detailsResponse = await fetch(detailsUrl.toString(), {
             headers: {
@@ -1758,16 +1759,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
           }
           
+          // Extract ownership data from API response
+          const calcTotalRights = (ownershipArray: any): number => {
+            if (!ownershipArray) return 0;
+            const arr = Array.isArray(ownershipArray) ? ownershipArray : [ownershipArray];
+            return arr.reduce((sum: number, entry: any) => sum + (entry.ratio || 0), 0);
+          };
+          
+          const generalRights = calcTotalRights(asset.ownership?.general);
+          const mechanicalRights = calcTotalRights(asset.ownership?.mechanical) || generalRights;
+          const performanceRights = calcTotalRights(asset.ownership?.performance) || generalRights;
+          const synchronizationRights = calcTotalRights(asset.ownership?.synchronization) || generalRights;
+          
+          // Determine ownership status
+          let ownershipStatus = 'insufficient';
+          const hasConflict = mechanicalRights > 100 || performanceRights > 100 || synchronizationRights > 100;
+          const isComplete = mechanicalRights === 100 && performanceRights === 100 && synchronizationRights === 100;
+          if (hasConflict) {
+            ownershipStatus = 'conflict';
+          } else if (isComplete) {
+            ownershipStatus = 'complete';
+          }
+          
           const composition = await storage.createComposition({
             ytAssetId: asset.id,
             title: title,
             iswc: metadata.iswc || null,
             hfaCode: metadata.hfaCode || null,
             writers: writers.length > 0 ? writers : null,
-            mechanicalRights: 0,
-            performanceRights: 0,
-            synchronizationRights: 0,
-            ownershipStatus: 'insufficient',
+            mechanicalRights,
+            performanceRights,
+            synchronizationRights,
+            ownershipStatus,
           });
           
           savedAssets.push({
@@ -1775,6 +1798,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             title: composition.title,
             ytAssetId: asset.id,
             type: asset.type,
+            ownership: { mechanicalRights, performanceRights, synchronizationRights },
           });
           diagnostics.synced++;
         } catch (saveError: any) {
