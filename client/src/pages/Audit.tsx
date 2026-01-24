@@ -22,7 +22,8 @@ import {
   Upload,
   Music,
   Building2,
-  Globe
+  Globe,
+  User
 } from "lucide-react";
 import type { Composition } from "@shared/schema";
 
@@ -47,6 +48,33 @@ interface AuditResult {
   note?: string;
 }
 
+interface WriterSearchResult {
+  writer: string;
+  totalSongs: number;
+  songs: Array<{
+    id: string;
+    title: string;
+    ytAssetId?: string;
+    iswc?: string;
+    writers?: string[];
+    mechanicalRights: number;
+    performanceRights: number;
+    synchronizationRights: number;
+    ownershipStatus: string;
+    claimers: Array<{
+      name: string;
+      mechanicalRights: number | null;
+      performanceRights: number | null;
+      synchronizationRights: number | null;
+    }>;
+  }>;
+  summary: {
+    complete: number;
+    insufficient: number;
+    conflict: number;
+  };
+}
+
 export default function Audit() {
   const { toast } = useToast();
   const [worksToAudit, setWorksToAudit] = useState<AuditWork[]>([]);
@@ -56,9 +84,25 @@ export default function Audit() {
   const [manualWriters, setManualWriters] = useState("");
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditProgress, setAuditProgress] = useState(0);
+  
+  // Writer search state
+  const [writerSearchName, setWriterSearchName] = useState("");
+  const [writerSearchQuery, setWriterSearchQuery] = useState("");
 
   const { data: compositions } = useQuery<Composition[]>({
     queryKey: ["/api/compositions"],
+  });
+
+  // Writer search query
+  const { data: writerSearchResults, isLoading: isSearchingWriter } = useQuery<WriterSearchResult>({
+    queryKey: ["/api/audit/search-writer", writerSearchQuery],
+    queryFn: async () => {
+      if (!writerSearchQuery) return null;
+      const res = await fetch(`/api/audit/search-writer?name=${encodeURIComponent(writerSearchQuery)}`);
+      if (!res.ok) throw new Error("Search failed");
+      return res.json();
+    },
+    enabled: !!writerSearchQuery,
   });
 
   // Load saved audit results
@@ -173,6 +217,19 @@ export default function Audit() {
       });
     },
   });
+
+  // Writer search function
+  const handleWriterSearch = () => {
+    if (!writerSearchName.trim()) {
+      toast({
+        title: "Writer Name Required",
+        description: "Please enter a writer or artist name to search",
+        variant: "destructive",
+      });
+      return;
+    }
+    setWriterSearchQuery(writerSearchName.trim());
+  };
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -328,8 +385,12 @@ export default function Audit() {
         </div>
       </div>
 
-      <Tabs defaultValue="input" className="space-y-4">
+      <Tabs defaultValue="writer" className="space-y-4">
         <TabsList>
+          <TabsTrigger value="writer" data-testid="tab-writer">
+            <User className="w-4 h-4 mr-2" />
+            Writer Search
+          </TabsTrigger>
           <TabsTrigger value="input" data-testid="tab-input">
             <Upload className="w-4 h-4 mr-2" />
             Input Works
@@ -339,6 +400,131 @@ export default function Audit() {
             Audit Results
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="writer" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <User className="w-5 h-5" />
+                Search by Writer/Artist
+              </CardTitle>
+              <CardDescription>
+                Find all songs where a writer or artist appears and see their registration percentages
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Enter writer or artist name..."
+                  value={writerSearchName}
+                  onChange={(e) => setWriterSearchName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleWriterSearch()}
+                  data-testid="input-writer-search"
+                  className="flex-1"
+                />
+                <Button 
+                  onClick={handleWriterSearch} 
+                  disabled={isSearchingWriter}
+                  data-testid="button-writer-search"
+                >
+                  {isSearchingWriter ? (
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                  ) : (
+                    <Search className="w-4 h-4 mr-2" />
+                  )}
+                  Search
+                </Button>
+              </div>
+
+              {writerSearchResults && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-lg font-semibold" data-testid="text-writer-name">
+                        {writerSearchResults.writer}
+                      </h3>
+                      <p className="text-muted-foreground">
+                        Found on <span className="font-semibold">{writerSearchResults.totalSongs}</span> songs
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <Badge variant="outline" className="bg-green-500/10 text-green-600">
+                        <CheckCircle2 className="w-3 h-3 mr-1" />
+                        {writerSearchResults.summary.complete} Complete
+                      </Badge>
+                      <Badge variant="outline" className="bg-yellow-500/10 text-yellow-600">
+                        <AlertCircle className="w-3 h-3 mr-1" />
+                        {writerSearchResults.summary.insufficient} Insufficient
+                      </Badge>
+                      <Badge variant="outline" className="bg-red-500/10 text-red-600">
+                        <XCircle className="w-3 h-3 mr-1" />
+                        {writerSearchResults.summary.conflict} Conflict
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div className="border rounded-lg overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Title</TableHead>
+                          <TableHead>Writers</TableHead>
+                          <TableHead className="text-center">Mechanical</TableHead>
+                          <TableHead className="text-center">Performance</TableHead>
+                          <TableHead className="text-center">Sync</TableHead>
+                          <TableHead className="text-center">Status</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {writerSearchResults.songs.map((song) => (
+                          <TableRow key={song.id} data-testid={`row-song-${song.id}`}>
+                            <TableCell className="font-medium">{song.title}</TableCell>
+                            <TableCell className="text-muted-foreground text-sm">
+                              {song.writers?.join(", ") || "-"}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className={song.mechanicalRights === 100 ? "text-green-600" : song.mechanicalRights > 100 ? "text-red-600" : "text-yellow-600"}>
+                                {song.mechanicalRights}%
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className={song.performanceRights === 100 ? "text-green-600" : song.performanceRights > 100 ? "text-red-600" : "text-yellow-600"}>
+                                {song.performanceRights}%
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className={song.synchronizationRights === 100 ? "text-green-600" : song.synchronizationRights > 100 ? "text-red-600" : "text-yellow-600"}>
+                                {song.synchronizationRights}%
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              {song.ownershipStatus === "complete" && (
+                                <Badge variant="outline" className="bg-green-500/10 text-green-600">Complete</Badge>
+                              )}
+                              {song.ownershipStatus === "insufficient" && (
+                                <Badge variant="outline" className="bg-yellow-500/10 text-yellow-600">Insufficient</Badge>
+                              )}
+                              {song.ownershipStatus === "conflict" && (
+                                <Badge variant="outline" className="bg-red-500/10 text-red-600">Conflict</Badge>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+
+              {!writerSearchResults && (
+                <div className="text-center py-8 text-muted-foreground">
+                  <User className="w-12 h-12 mx-auto mb-2 opacity-50" />
+                  <p>Enter a writer or artist name to search your catalog</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
 
         <TabsContent value="input" className="space-y-4">
           <div className="grid gap-4 md:grid-cols-3">

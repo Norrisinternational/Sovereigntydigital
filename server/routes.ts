@@ -2744,6 +2744,71 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Search compositions by writer/artist name
+  app.get("/api/audit/search-writer", async (req, res) => {
+    try {
+      const writerName = req.query.name as string;
+      
+      if (!writerName || writerName.trim().length === 0) {
+        return res.status(400).json({ error: "Writer name is required" });
+      }
+      
+      const searchTerm = writerName.toLowerCase().trim();
+      
+      // Get all compositions and filter by writer
+      const allCompositions = await storage.searchAndFilterCompositions(null, null);
+      
+      // Find compositions where the writer appears
+      const matchingCompositions = allCompositions.filter(comp => {
+        if (!comp.writers || !Array.isArray(comp.writers)) return false;
+        return comp.writers.some(w => 
+          w.toLowerCase().includes(searchTerm) || 
+          searchTerm.includes(w.toLowerCase())
+        );
+      });
+      
+      // Get claimers for each composition to show detailed ownership
+      const results = await Promise.all(matchingCompositions.map(async (comp) => {
+        const claimers = await storage.getClaimersForComposition(comp.id);
+        
+        return {
+          id: comp.id,
+          title: comp.title,
+          ytAssetId: comp.ytAssetId,
+          iswc: comp.iswc,
+          writers: comp.writers,
+          mechanicalRights: comp.mechanicalRights ?? 0,
+          performanceRights: comp.performanceRights ?? 0,
+          synchronizationRights: comp.synchronizationRights ?? 0,
+          ownershipStatus: comp.ownershipStatus || 'insufficient',
+          claimers: claimers.map(c => ({
+            name: c.name,
+            mechanicalRights: c.mechanicalRights ?? 0,
+            performanceRights: c.performanceRights ?? 0,
+            synchronizationRights: c.synchronizationRights ?? 0,
+          })),
+        };
+      }));
+      
+      // Sort by title
+      results.sort((a, b) => a.title.localeCompare(b.title));
+      
+      res.json({
+        writer: writerName,
+        totalSongs: results.length,
+        songs: results,
+        summary: {
+          complete: results.filter(r => r.ownershipStatus === 'complete').length,
+          insufficient: results.filter(r => r.ownershipStatus === 'insufficient').length,
+          conflict: results.filter(r => r.ownershipStatus === 'conflict').length,
+        }
+      });
+    } catch (error: any) {
+      console.error("Search writer error:", error);
+      res.status(500).json({ error: "Failed to search by writer" });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
