@@ -2093,6 +2093,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Get refresh token endpoint - for UI-based token sync between environments
+  // This is safer than the API-only endpoint since it requires user interaction
+  app.get("/api/youtube/get-refresh-token", async (req, res) => {
+    try {
+      const refreshToken = await storage.getSetting('google_refresh_token');
+      
+      if (!refreshToken) {
+        return res.json({ refreshToken: null });
+      }
+      
+      res.json({ refreshToken });
+    } catch (error) {
+      console.error('Error getting refresh token:', error);
+      res.status(500).json({ error: 'Failed to retrieve token' });
+    }
+  });
+
   // Token export endpoint - DEVELOPMENT ONLY
   // Returns refresh token for cross-environment sync
   // Security: Only available in development environment

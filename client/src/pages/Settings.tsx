@@ -23,7 +23,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2 } from "lucide-react";
+import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2, Copy } from "lucide-react";
 import { SiCoinbase } from "react-icons/si";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -47,6 +47,8 @@ export default function Settings() {
   const [importTokenValue, setImportTokenValue] = useState("");
   const [importTokenLoading, setImportTokenLoading] = useState(false);
   const [showImportToken, setShowImportToken] = useState(false);
+  const [showExportToken, setShowExportToken] = useState(false);
+  const [exportedToken, setExportedToken] = useState("");
 
   const { data: contracts = [], isLoading: contractsLoading } = useQuery<Contract[]>({
     queryKey: ['/api/contracts'],
@@ -196,6 +198,41 @@ export default function Settings() {
     } finally {
       setImportTokenLoading(false);
     }
+  };
+
+  const exportToken = async () => {
+    try {
+      const res = await apiRequest('GET', '/api/youtube/get-refresh-token');
+      const data = await res.json();
+      if (data.refreshToken) {
+        setExportedToken(data.refreshToken);
+        setShowExportToken(true);
+        toast({
+          title: "Token Retrieved",
+          description: "Copy the token below to sync to another environment.",
+        });
+      } else {
+        toast({
+          title: "No Token Found",
+          description: "YouTube is not connected or no refresh token is saved.",
+          variant: "destructive",
+        });
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to retrieve token.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const copyTokenToClipboard = () => {
+    navigator.clipboard.writeText(exportedToken);
+    toast({
+      title: "Copied!",
+      description: "Token copied to clipboard. Paste it in the development environment.",
+    });
   };
 
   const testGoogleConnection = async () => {
@@ -610,7 +647,39 @@ export default function Settings() {
                       <Key className="w-4 h-4 mr-2" />
                       {showImportToken ? 'Hide' : 'Import Token'}
                     </Button>
+                    <Button
+                      variant="outline"
+                      onClick={exportToken}
+                      data-testid="button-export-token"
+                    >
+                      <Copy className="w-4 h-4 mr-2" />
+                      Export Token
+                    </Button>
                   </div>
+                  
+                  {showExportToken && exportedToken && (
+                    <div className="mt-4 p-4 border rounded-lg space-y-3 bg-muted/50">
+                      <div className="space-y-2">
+                        <Label>Refresh Token (for syncing to other environments)</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            type="text"
+                            readOnly
+                            value={exportedToken}
+                            className="font-mono text-xs"
+                            data-testid="input-export-token"
+                          />
+                          <Button onClick={copyTokenToClipboard} data-testid="button-copy-token">
+                            <Copy className="w-4 h-4 mr-2" />
+                            Copy
+                          </Button>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Copy this token and paste it in the development environment's Import Token field.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                   
                   {showImportToken && (
                     <div className="mt-4 p-4 border rounded-lg space-y-3 bg-muted/50">
