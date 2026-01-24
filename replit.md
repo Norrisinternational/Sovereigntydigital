@@ -59,6 +59,7 @@ Preferred communication style: Simple, everyday language.
 - `/api/compositions/:id/mlc` - Auto-fetch MLC data for a composition (searches by title/writers, returns publishers with shares)
 - `/api/compositions/:id/youtube-ownership` - Get detailed ownership by territory from YouTube CMS (performance, sync, mechanical rights with all claimers per country)
 - `/api/import/csv` - Bulk import verification data from BMI/ASCAP/Songview/MLC CSV exports
+- `/api/audit/search-writer` - Search compositions by writer/artist name, returns songs with ownership percentages
 - `/api/stats/platforms` - Cross-platform verification statistics
 
 **Data Layer Architecture**:
