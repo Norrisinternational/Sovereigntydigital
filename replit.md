@@ -154,4 +154,19 @@ Preferred communication style: Simple, everyday language.
 **Development Token Sync**: For syncing YouTube OAuth tokens between development and production:
 - Export endpoint: `/api/youtube/export-tokens` (development-only)
 - Import endpoint: `/api/youtube/import-token` (development-only)
-- Security: Both endpoints restricted to development environment only
+- UI Export button: Settings page has "Export Token" button to copy refresh token
+- Get token endpoint: `/api/youtube/get-refresh-token` (returns token for UI export)
+- Security: Import endpoint restricted to development environment only
+
+**Rights Audit Feature**: Global search across all platforms to identify collection gaps:
+- Searches YouTube CMS globally (ownershipRestriction: 'NONE') - finds assets owned by others
+- Searches MLC API with title + writers
+- Checks local catalog for BMI/ASCAP/Songview verification status
+- Visual indicators: "Owned" (green, in catalog), "Found" (yellow, external), red X (not found)
+- Batch processing for YouTube CMS (50 assets per API call to respect limits)
+- API endpoint: POST `/api/audit/check-work` with { title, writers?, iswc?, hfaCode? }
+
+**YouTube CMS Global Search**: The platform can search ALL YouTube CMS assets globally:
+- Uses ownershipRestriction: 'NONE' to find works claimed by others or unclaimed
+- Content Owner: Sovereignty Digital (ZqkBNuL8OPebXej9Imk1Xg)
+- Batches asset detail fetches in groups of 50 to respect API limits

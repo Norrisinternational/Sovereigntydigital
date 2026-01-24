@@ -648,30 +648,42 @@ export async function searchCMSAssets(
 
     // Get asset IDs for this page
     const assetIds = searchResults.map((item: any) => item.id);
-    console.log(`CMS Search: Found ${assetIds.length} assets, fetching details...`);
+    console.log(`CMS Search: Found ${assetIds.length} assets, fetching details in batches...`);
 
-    // Step 2: Fetch full details with metadata and ownership
-    const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
-    detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
-    detailsUrl.searchParams.append('id', assetIds.join(','));
-    detailsUrl.searchParams.append('fetchMetadata', 'effective');
-    detailsUrl.searchParams.append('fetchOwnership', 'effective');
+    // Step 2: Fetch full details with metadata and ownership (batch in groups of 50)
+    const BATCH_SIZE = 50;
+    const detailedAssets: any[] = [];
+    
+    for (let i = 0; i < assetIds.length; i += BATCH_SIZE) {
+      const batchIds = assetIds.slice(i, i + BATCH_SIZE);
+      console.log(`Fetching asset batch ${Math.floor(i/BATCH_SIZE) + 1}/${Math.ceil(assetIds.length/BATCH_SIZE)} (${batchIds.length} assets)`);
+      
+      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      detailsUrl.searchParams.append('id', batchIds.join(','));
+      detailsUrl.searchParams.append('fetchMetadata', 'effective');
+      detailsUrl.searchParams.append('fetchOwnership', 'effective');
 
-    const detailsResponse = await fetch(detailsUrl.toString(), {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Accept': 'application/json',
-      },
-    });
+      const detailsResponse = await fetch(detailsUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
 
-    if (!detailsResponse.ok) {
-      const errorText = await detailsResponse.text();
-      console.error('Asset details error:', detailsResponse.status, errorText);
-      return { assets: [], total: 0 };
+      if (!detailsResponse.ok) {
+        const errorText = await detailsResponse.text();
+        console.error('Asset details error:', detailsResponse.status, errorText);
+        continue; // Skip this batch but continue with others
+      }
+
+      const detailsData = await detailsResponse.json();
+      if (detailsData.items) {
+        detailedAssets.push(...detailsData.items);
+      }
     }
-
-    const detailsData = await detailsResponse.json();
-    const detailedAssets = detailsData.items || [];
+    
+    console.log(`CMS Search: Retrieved details for ${detailedAssets.length} assets`);
     
     // Step 3: Transform results and mark which are in local catalog
     const results: CMSSearchResult[] = [];
