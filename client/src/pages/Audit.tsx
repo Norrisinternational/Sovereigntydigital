@@ -61,8 +61,39 @@ export default function Audit() {
     queryKey: ["/api/compositions"],
   });
 
+  // Load saved audit results
+  const { data: savedAuditResults } = useQuery<any[]>({
+    queryKey: ["/api/audit/results"],
+  });
+
+  // Convert saved results to display format when they load
+  const loadedResults: AuditResult[] = (savedAuditResults || []).map((saved: any) => ({
+    work: {
+      title: saved.title,
+      iswc: saved.iswc || undefined,
+      writers: saved.writers || undefined,
+      hfaCode: saved.hfaCode || undefined,
+    },
+    platforms: {
+      youtube: { found: saved.youtubeFound === "true", assetId: saved.youtubeAssetId || undefined, ownership: saved.youtubeOwnership || undefined, inCatalog: saved.youtubeInCatalog === "true" },
+      bmi: { found: saved.bmiFound === "true", workId: saved.bmiWorkId || undefined, status: saved.bmiStatus || undefined },
+      ascap: { found: saved.ascapFound === "true", workId: saved.ascapWorkId || undefined, status: saved.ascapStatus || undefined },
+      songview: { found: saved.songviewFound === "true", workId: saved.songviewWorkId || undefined, status: saved.songviewStatus || undefined },
+      mlc: { found: saved.mlcFound === "true", workId: saved.mlcWorkId || undefined, status: saved.mlcStatus || undefined },
+    },
+    missingPlatforms: saved.missingPlatforms || [],
+    collectionGaps: saved.collectionGaps || [],
+    note: saved.note || undefined,
+  }));
+
+  // Use loaded results if no current audit results
+  const displayResults = auditResults.length > 0 ? auditResults : loadedResults;
+
   const auditMutation = useMutation({
     mutationFn: async (works: AuditWork[]) => {
+      // Clear previous audit results before starting new audit
+      await apiRequest("DELETE", "/api/audit/results");
+      
       const results: AuditResult[] = [];
       
       for (let i = 0; i < works.length; i++) {
@@ -88,6 +119,33 @@ export default function Audit() {
           result.platforms = data.platforms;
           result.missingPlatforms = data.missingPlatforms;
           result.collectionGaps = data.collectionGaps;
+          
+          // Save each result to the database
+          await apiRequest("POST", "/api/audit/results", {
+            title: work.title,
+            iswc: work.iswc || null,
+            writers: work.writers || null,
+            hfaCode: work.hfaCode || null,
+            youtubeFound: data.platforms.youtube.found ? "true" : "false",
+            youtubeAssetId: data.platforms.youtube.assetId || null,
+            youtubeOwnership: data.platforms.youtube.ownership || null,
+            youtubeInCatalog: data.platforms.youtube.inCatalog ? "true" : "false",
+            bmiFound: data.platforms.bmi.found ? "true" : "false",
+            bmiWorkId: data.platforms.bmi.workId || null,
+            bmiStatus: data.platforms.bmi.status || null,
+            ascapFound: data.platforms.ascap.found ? "true" : "false",
+            ascapWorkId: data.platforms.ascap.workId || null,
+            ascapStatus: data.platforms.ascap.status || null,
+            songviewFound: data.platforms.songview.found ? "true" : "false",
+            songviewWorkId: data.platforms.songview.workId || null,
+            songviewStatus: data.platforms.songview.status || null,
+            mlcFound: data.platforms.mlc.found ? "true" : "false",
+            mlcWorkId: data.platforms.mlc.workId || null,
+            mlcStatus: data.platforms.mlc.status || null,
+            missingPlatforms: data.missingPlatforms || null,
+            collectionGaps: data.collectionGaps || null,
+            note: data.note || null,
+          });
         } catch (error) {
           console.error("Audit error for work:", work.title, error);
         }
@@ -100,6 +158,7 @@ export default function Audit() {
     onSuccess: (results) => {
       setAuditResults(results);
       setIsAuditing(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/audit/results"] });
       toast({
         title: "Audit Complete",
         description: `Checked ${results.length} works across all platforms`,
@@ -229,10 +288,10 @@ export default function Audit() {
   };
 
   const downloadReport = () => {
-    if (auditResults.length === 0) return;
+    if (displayResults.length === 0) return;
 
     const headers = ["Title", "ISWC", "Writers", "YouTube", "BMI", "ASCAP", "Songview", "MLC", "Missing Platforms", "Collection Gaps"];
-    const rows = auditResults.map(r => [
+    const rows = displayResults.map(r => [
       r.work.title,
       r.work.iswc || "",
       r.work.writers?.join("; ") || "",
@@ -255,8 +314,8 @@ export default function Audit() {
     URL.revokeObjectURL(url);
   };
 
-  const totalMissing = auditResults.filter(r => r.missingPlatforms.length > 0).length;
-  const fullyRegistered = auditResults.filter(r => r.missingPlatforms.length === 0).length;
+  const totalMissing = displayResults.filter(r => r.missingPlatforms.length > 0).length;
+  const fullyRegistered = displayResults.filter(r => r.missingPlatforms.length === 0).length;
 
   return (
     <div className="p-6 space-y-6">
@@ -455,7 +514,7 @@ export default function Audit() {
         </TabsContent>
 
         <TabsContent value="results" className="space-y-4">
-          {auditResults.length > 0 ? (
+          {displayResults.length > 0 ? (
             <>
               <div className="grid gap-4 md:grid-cols-4">
                 <Card>
@@ -463,7 +522,7 @@ export default function Audit() {
                     <div className="flex items-center gap-2">
                       <FileText className="w-5 h-5 text-muted-foreground" />
                       <div>
-                        <p className="text-2xl font-bold">{auditResults.length}</p>
+                        <p className="text-2xl font-bold">{displayResults.length}</p>
                         <p className="text-sm text-muted-foreground">Works Audited</p>
                       </div>
                     </div>
@@ -561,7 +620,7 @@ export default function Audit() {
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {auditResults.map((result, idx) => (
+                        {displayResults.map((result, idx) => (
                           <TableRow key={idx}>
                             <TableCell>
                               <div>

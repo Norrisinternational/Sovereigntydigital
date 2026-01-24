@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, type Alert, type InsertAlert, type Contract, type InsertContract, type Setting, users, compositions, claimers, alerts, contracts, settings } from "@shared/schema";
+import { type User, type InsertUser, type Composition, type InsertComposition, type Claimer, type InsertClaimer, type Alert, type InsertAlert, type Contract, type InsertContract, type Setting, type AuditResult, type InsertAuditResult, users, compositions, claimers, alerts, contracts, settings, auditResults } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { db } from "./db";
 import { eq, or, ilike, and, desc } from "drizzle-orm";
@@ -42,6 +42,10 @@ export interface IStorage {
   setSetting(key: string, value: string): Promise<Setting>;
   getWebhookUrl(): Promise<string | null>;
   setWebhookUrl(url: string): Promise<Setting>;
+  
+  getAuditResults(): Promise<AuditResult[]>;
+  createAuditResult(auditResult: InsertAuditResult): Promise<AuditResult>;
+  clearAuditResults(): Promise<void>;
 }
 
 export class PostgresStorage implements IStorage {
@@ -279,6 +283,19 @@ export class PostgresStorage implements IStorage {
 
   async setWebhookUrl(url: string): Promise<Setting> {
     return this.setSetting('webhook_url', url);
+  }
+
+  async getAuditResults(): Promise<AuditResult[]> {
+    return await db.select().from(auditResults).orderBy(desc(auditResults.createdAt));
+  }
+
+  async createAuditResult(insertAuditResult: InsertAuditResult): Promise<AuditResult> {
+    const result = await db.insert(auditResults).values(insertAuditResult).returning();
+    return result[0];
+  }
+
+  async clearAuditResults(): Promise<void> {
+    await db.delete(auditResults);
   }
 }
 

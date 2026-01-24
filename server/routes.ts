@@ -474,11 +474,83 @@ export async function registerRoutes(app: Express): Promise<Server> {
             type: alertType,
             message: alertMsg,
           });
+        } else {
+          // UPDATE existing compositions with ownership data if they have 0% or null
+          const needsUpdate = (existing.mechanicalRights === 0 || existing.mechanicalRights === null) && 
+                              (existing.performanceRights === 0 || existing.performanceRights === null) && 
+                              (existing.synchronizationRights === 0 || existing.synchronizationRights === null);
+          
+          if (needsUpdate && asset.ownershipData) {
+            const calcTotalRights = (entries?: { owner: string; ratio: number }[]) => 
+              entries?.reduce((sum, e) => sum + e.ratio, 0) || 0;
+            
+            const generalRights = calcTotalRights(asset.ownershipData?.general);
+            const mechanicalRights = calcTotalRights(asset.ownershipData?.mechanical) || generalRights;
+            const performanceRights = calcTotalRights(asset.ownershipData?.performance) || generalRights;
+            const synchronizationRights = calcTotalRights(asset.ownershipData?.synchronization) || generalRights;
+            
+            let ownershipStatus = 'insufficient';
+            const hasConflict = mechanicalRights > 100 || performanceRights > 100 || synchronizationRights > 100;
+            const isComplete = mechanicalRights === 100 && performanceRights === 100 && synchronizationRights === 100;
+            
+            if (hasConflict) {
+              ownershipStatus = 'conflict';
+            } else if (isComplete) {
+              ownershipStatus = 'complete';
+            }
+            
+            await storage.updateComposition(existing.id, {
+              mechanicalRights,
+              performanceRights,
+              synchronizationRights,
+              ownershipStatus,
+              writers: asset.writers && asset.writers.length > 0 ? asset.writers : existing.writers,
+              iswc: asset.iswc || existing.iswc,
+              hfaCode: asset.hfaCode || existing.hfaCode,
+            });
+            
+            // Delete existing claimers and recreate from CMS data
+            await storage.deleteClaimersForComposition(existing.id);
+            
+            const ownerMap = new Map<string, { mechanical: number; performance: number; sync: number }>();
+            const addOwnership = (entries: { owner: string; ratio: number }[] | undefined, type: 'mechanical' | 'performance' | 'sync') => {
+              if (!entries) return;
+              for (const entry of entries) {
+                const ent = ownerMap.get(entry.owner) || { mechanical: 0, performance: 0, sync: 0 };
+                ent[type] += entry.ratio;
+                ownerMap.set(entry.owner, ent);
+              }
+            };
+            
+            const hasMechanical = asset.ownershipData?.mechanical && asset.ownershipData.mechanical.length > 0;
+            const hasPerformance = asset.ownershipData?.performance && asset.ownershipData.performance.length > 0;
+            const hasSync = asset.ownershipData?.synchronization && asset.ownershipData.synchronization.length > 0;
+            const hasGeneral = asset.ownershipData?.general && asset.ownershipData.general.length > 0;
+            
+            addOwnership(hasMechanical ? asset.ownershipData?.mechanical : (hasGeneral ? asset.ownershipData?.general : undefined), 'mechanical');
+            addOwnership(hasPerformance ? asset.ownershipData?.performance : (hasGeneral ? asset.ownershipData?.general : undefined), 'performance');
+            addOwnership(hasSync ? asset.ownershipData?.synchronization : (hasGeneral ? asset.ownershipData?.general : undefined), 'sync');
+            
+            for (const [ownerName, rights] of Array.from(ownerMap.entries())) {
+              await storage.createClaimer({
+                compositionId: existing.id,
+                name: ownerName,
+                mechanicalRights: rights.mechanical || null,
+                performanceRights: rights.performance || null,
+                synchronizationRights: rights.sync || null,
+              });
+            }
+            
+            console.log(`✓ Updated: ${existing.title} with ownership data`);
+            console.log(`    Rights: Mech ${mechanicalRights}%, Perf ${performanceRights}%, Sync ${synchronizationRights}%`);
+            
+            synced.push({ ...existing, updated: true });
+          }
         }
       }
       
       console.log(`=== Enhanced Sync Complete ===`);
-      console.log(`Synced ${synced.length} new assets`);
+      console.log(`Synced ${synced.length} new/updated assets`);
       
       // Send webhook if configured
       const webhookUrl = await storage.getWebhookUrl();
@@ -2605,6 +2677,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Audit check error:", error);
       res.status(500).json({ error: "Failed to audit work" });
+    }
+  });
+
+  // Get saved audit results
+  app.get("/api/audit/results", async (req, res) => {
+    try {
+      const results = await storage.getAuditResults();
+      res.json(results);
+    } catch (error: any) {
+      console.error("Get audit results error:", error);
+      res.status(500).json({ error: "Failed to get audit results" });
+    }
+  });
+
+  // Save audit result
+  app.post("/api/audit/results", async (req, res) => {
+    try {
+      const { insertAuditResultSchema } = await import("@shared/schema");
+      
+      const parsed = insertAuditResultSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors[0].message });
+      }
+      
+      const result = await storage.createAuditResult(parsed.data);
+      res.json(result);
+    } catch (error: any) {
+      console.error("Save audit result error:", error);
+      res.status(500).json({ error: "Failed to save audit result" });
+    }
+  });
+
+  // Clear all audit results
+  app.delete("/api/audit/results", async (req, res) => {
+    try {
+      await storage.clearAuditResults();
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Clear audit results error:", error);
+      res.status(500).json({ error: "Failed to clear audit results" });
     }
   });
 

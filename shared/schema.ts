@@ -104,6 +104,39 @@ export const insertAlertSchema = createInsertSchema(alerts).omit({
   createdAt: true,
 });
 
+export const auditResults = pgTable("audit_results", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  title: text("title").notNull(),
+  iswc: text("iswc"),
+  writers: text("writers").array(),
+  hfaCode: text("hfa_code"),
+  youtubeFound: text("youtube_found").default("false"),
+  youtubeAssetId: text("youtube_asset_id"),
+  youtubeOwnership: real("youtube_ownership"),
+  youtubeInCatalog: text("youtube_in_catalog").default("false"),
+  bmiFound: text("bmi_found").default("false"),
+  bmiWorkId: text("bmi_work_id"),
+  bmiStatus: text("bmi_status"),
+  ascapFound: text("ascap_found").default("false"),
+  ascapWorkId: text("ascap_work_id"),
+  ascapStatus: text("ascap_status"),
+  songviewFound: text("songview_found").default("false"),
+  songviewWorkId: text("songview_work_id"),
+  songviewStatus: text("songview_status"),
+  mlcFound: text("mlc_found").default("false"),
+  mlcWorkId: text("mlc_work_id"),
+  mlcStatus: text("mlc_status"),
+  missingPlatforms: text("missing_platforms").array(),
+  collectionGaps: text("collection_gaps").array(),
+  note: text("note"),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
+});
+
+export const insertAuditResultSchema = createInsertSchema(auditResults).omit({
+  id: true,
+  createdAt: true,
+});
+
 export const settings = pgTable("settings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   key: text("key").notNull().unique(),
@@ -130,3 +163,5 @@ export type Alert = typeof alerts.$inferSelect;
 export type InsertAlert = z.infer<typeof insertAlertSchema>;
 export type Setting = typeof settings.$inferSelect;
 export type InsertSetting = z.infer<typeof insertSettingSchema>;
+export type AuditResult = typeof auditResults.$inferSelect;
+export type InsertAuditResult = z.infer<typeof insertAuditResultSchema>;
