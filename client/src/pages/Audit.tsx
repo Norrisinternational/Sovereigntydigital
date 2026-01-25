@@ -50,6 +50,7 @@ interface AuditResult {
 
 interface WriterSearchResult {
   writer: string;
+  searchedBy: 'writer' | 'title';
   totalSongs: number;
   songs: Array<{
     id: string;
@@ -444,7 +445,10 @@ export default function Audit() {
                         {writerSearchResults.writer}
                       </h3>
                       <p className="text-muted-foreground">
-                        Found on <span className="font-semibold">{writerSearchResults.totalSongs}</span> songs
+                        Found <span className="font-semibold">{writerSearchResults.totalSongs}</span> songs
+                        {writerSearchResults.searchedBy === 'title' && (
+                          <span className="text-xs ml-2">(searched by title - no writer data in YouTube CMS)</span>
+                        )}
                       </p>
                     </div>
                     <div className="flex gap-2">

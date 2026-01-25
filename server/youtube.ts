@@ -246,7 +246,14 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
 // Extract metadata from YouTube Partner API asset response
 // API returns metadata as a flat object: {title, artist, isrc, album, label, ...}
 function extractAssetMetadata(asset: any): CMSAsset {
-  const metadata = asset.metadata || {};
+  // YouTube CMS has different metadata paths for different asset types
+  // - Compositions/Music: metadata.music
+  // - Sound recordings: metadata 
+  // - Other: check both paths
+  const rawMetadata = asset.metadata || {};
+  const musicMetadata = rawMetadata.music || {};
+  // Merge both sources, prioritizing music-specific metadata
+  const metadata = { ...rawMetadata, ...musicMetadata };
   
   // Get the label (can be an array or string)
   const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
@@ -254,32 +261,31 @@ function extractAssetMetadata(asset: any): CMSAsset {
   // Title priority: metadata.title > label > asset ID
   const title = metadata.title || labelStr || asset.id || 'Untitled';
   
-  // Extract artists (can be an array)
+  // Extract artists (can be an array) - check multiple paths
   const artists: string[] = [];
-  if (metadata.artist) {
-    if (Array.isArray(metadata.artist)) {
-      artists.push(...metadata.artist);
-    } else {
-      artists.push(metadata.artist);
+  const artistSources = [metadata.artist, rawMetadata.artist, musicMetadata.artist];
+  for (const artistData of artistSources) {
+    if (artistData) {
+      const artistArr = Array.isArray(artistData) ? artistData : [artistData];
+      artistArr.forEach((a: string) => { if (a && !artists.includes(a)) artists.push(a); });
     }
   }
   
-  // Extract writers/composers
+  // Extract writers/composers - check multiple paths
   const writers: string[] = [];
-  if (metadata.composer) {
-    if (Array.isArray(metadata.composer)) {
-      writers.push(...metadata.composer);
-    } else {
-      writers.push(metadata.composer);
+  const composerSources = [metadata.composer, rawMetadata.composer, musicMetadata.composer];
+  const writerSources = [metadata.writer, rawMetadata.writer, musicMetadata.writer];
+  
+  for (const composerData of composerSources) {
+    if (composerData) {
+      const composerArr = Array.isArray(composerData) ? composerData : [composerData];
+      composerArr.forEach((c: string) => { if (c && !writers.includes(c)) writers.push(c); });
     }
   }
-  if (metadata.writer) {
-    if (Array.isArray(metadata.writer)) {
-      metadata.writer.forEach((w: string) => {
-        if (!writers.includes(w)) writers.push(w);
-      });
-    } else if (!writers.includes(metadata.writer)) {
-      writers.push(metadata.writer);
+  for (const writerData of writerSources) {
+    if (writerData) {
+      const writerArr = Array.isArray(writerData) ? writerData : [writerData];
+      writerArr.forEach((w: string) => { if (w && !writers.includes(w)) writers.push(w); });
     }
   }
 
@@ -493,6 +499,10 @@ export async function fetchAllCMSAssets(
             if (extractedAsset.iswc) console.log(`      ISWC: ${extractedAsset.iswc}`);
             if (extractedAsset.isrc) console.log(`      ISRC: ${extractedAsset.isrc}`);
             if (extractedAsset.writers?.length) console.log(`      Writers: ${extractedAsset.writers.join(', ')}`);
+            // Debug: show raw metadata structure
+            const rawMeta = asset.metadata || {};
+            console.log(`      Raw metadata keys: ${Object.keys(rawMeta).join(', ') || 'none'}`);
+            if (rawMeta.music) console.log(`      Music metadata keys: ${Object.keys(rawMeta.music).join(', ')}`);
           }
         }
       }

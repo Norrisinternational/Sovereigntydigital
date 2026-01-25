@@ -1924,6 +1924,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
             artist: a.metadata.music.artist,
             isrc: a.metadata.music.isrc,
           } : null,
+          ownership: a.ownership ? {
+            hasGeneral: !!a.ownership.general,
+            hasMechanical: !!a.ownership.mechanical,
+            hasPerformance: !!a.ownership.performance,
+            hasSync: !!a.ownership.synchronization,
+            generalSample: a.ownership.general?.[0] || null,
+            mechanicalSample: a.ownership.mechanical?.[0] || null,
+            performanceSample: a.ownership.performance?.[0] || null,
+            syncSample: a.ownership.synchronization?.[0] || null,
+          } : null,
         })),
       };
       
@@ -2759,13 +2769,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const allCompositions = await storage.searchAndFilterCompositions(null, null);
       
       // Find compositions where the writer appears
-      const matchingCompositions = allCompositions.filter(comp => {
+      let matchingCompositions = allCompositions.filter(comp => {
         if (!comp.writers || !Array.isArray(comp.writers)) return false;
         return comp.writers.some(w => 
           w.toLowerCase().includes(searchTerm) || 
           searchTerm.includes(w.toLowerCase())
         );
       });
+      
+      // If no writer matches found, also search by title 
+      // (YouTube CMS often doesn't have writer metadata)
+      let searchedBy = 'writer';
+      if (matchingCompositions.length === 0) {
+        matchingCompositions = allCompositions.filter(comp => 
+          comp.title.toLowerCase().includes(searchTerm)
+        );
+        searchedBy = 'title';
+      }
       
       // Get claimers for each composition to show detailed ownership
       const results = await Promise.all(matchingCompositions.map(async (comp) => {
@@ -2795,6 +2815,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({
         writer: writerName,
+        searchedBy,
         totalSongs: results.length,
         songs: results,
         summary: {
