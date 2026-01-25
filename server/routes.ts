@@ -355,6 +355,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const maxResults = req.body.maxResults || 5000;
       // Include all known asset types by default
       const assetTypes = req.body.assetTypes || ['composition', 'sound_recording', 'music_video', 'web', 'movie', 'tv_episode', 'art_track_video'];
+      // Force update all existing compositions with fresh CMS data
+      const forceUpdate = req.body.forceUpdate === true;
+      if (forceUpdate) {
+        console.log('Force update enabled - will update ALL existing compositions with CMS data');
+      }
       
       const cmsAssets = await fetchAllCMSAssets(maxResults, assetTypes);
       console.log(`Retrieved ${cmsAssets.length} assets from CMS`);
@@ -475,8 +480,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
             message: alertMsg,
           });
         } else {
-          // UPDATE existing compositions with ownership data if ANY right is 0% or null
-          const needsUpdate = (existing.mechanicalRights === 0 || existing.mechanicalRights === null) || 
+          // UPDATE existing compositions with ownership data if forceUpdate OR ANY right is 0% or null
+          const needsUpdate = forceUpdate || 
+                              (existing.mechanicalRights === 0 || existing.mechanicalRights === null) || 
                               (existing.performanceRights === 0 || existing.performanceRights === null) || 
                               (existing.synchronizationRights === 0 || existing.synchronizationRights === null);
           

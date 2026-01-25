@@ -36,13 +36,14 @@ export default function Dashboard() {
   });
 
   const syncMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (forceUpdate: boolean = false) => {
       // Use enhanced sync that properly handles CMS assets
-      const res = await apiRequest('POST', '/api/youtube/sync-enhanced');
+      const res = await apiRequest('POST', '/api/youtube/sync-enhanced', { forceUpdate });
       return res.json();
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/stats/platforms'] });
       const count = data.synced || data.created || 0;
       toast({
         title: "Sync Complete",
@@ -148,14 +149,25 @@ export default function Dashboard() {
                   <p className="text-sm text-muted-foreground">
                     Import your videos from YouTube
                   </p>
-                  <Button 
-                    className="w-full" 
-                    data-testid="button-sync-youtube"
-                    onClick={() => syncMutation.mutate()}
-                    disabled={syncMutation.isPending}
-                  >
-                    {syncMutation.isPending ? 'Syncing...' : 'Sync Now'}
-                  </Button>
+                  <div className="flex flex-col gap-2">
+                    <Button 
+                      className="w-full" 
+                      data-testid="button-sync-youtube"
+                      onClick={() => syncMutation.mutate(false)}
+                      disabled={syncMutation.isPending}
+                    >
+                      {syncMutation.isPending ? 'Syncing...' : 'Sync New'}
+                    </Button>
+                    <Button 
+                      variant="outline"
+                      className="w-full" 
+                      data-testid="button-force-sync-youtube"
+                      onClick={() => syncMutation.mutate(true)}
+                      disabled={syncMutation.isPending}
+                    >
+                      {syncMutation.isPending ? 'Syncing...' : 'Refresh All Data'}
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
 
