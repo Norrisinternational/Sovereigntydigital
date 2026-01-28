@@ -243,6 +243,71 @@ export async function getContentOwner(): Promise<ContentOwnerInfo | null> {
   }
 }
 
+// Cache for content owner ID to display name mapping
+const contentOwnerNameCache: Map<string, string> = new Map();
+
+// Resolve a content owner ID to its display name
+export async function resolveContentOwnerName(ownerId: string): Promise<string> {
+  // Check cache first
+  if (contentOwnerNameCache.has(ownerId)) {
+    return contentOwnerNameCache.get(ownerId)!;
+  }
+  
+  try {
+    const accessToken = await getAccessToken();
+    
+    // Try to fetch the content owner details
+    const response = await fetch(`https://www.googleapis.com/youtube/partner/v1/contentOwners/${ownerId}`, {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Accept': 'application/json',
+      },
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const displayName = data.displayName || ownerId;
+      contentOwnerNameCache.set(ownerId, displayName);
+      return displayName;
+    }
+    
+    // If we can't fetch it, cache the ID as-is to avoid repeated failures
+    contentOwnerNameCache.set(ownerId, ownerId);
+    return ownerId;
+  } catch (error) {
+    // Cache failures to avoid repeated API calls
+    contentOwnerNameCache.set(ownerId, ownerId);
+    return ownerId;
+  }
+}
+
+// Resolve multiple content owner IDs in batch
+export async function resolveContentOwnerNames(ownerIds: string[]): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const uncachedIds: string[] = [];
+  
+  // Check cache first
+  for (const id of ownerIds) {
+    if (contentOwnerNameCache.has(id)) {
+      result.set(id, contentOwnerNameCache.get(id)!);
+    } else {
+      uncachedIds.push(id);
+    }
+  }
+  
+  // Fetch uncached IDs in parallel (with limit to avoid rate limiting)
+  const batchSize = 10;
+  for (let i = 0; i < uncachedIds.length; i += batchSize) {
+    const batch = uncachedIds.slice(i, i + batchSize);
+    const names = await Promise.all(batch.map(id => resolveContentOwnerName(id)));
+    batch.forEach((id, idx) => {
+      result.set(id, names[idx]);
+    });
+  }
+  
+  return result;
+}
+
 // Extract metadata from YouTube Partner API asset response
 // API returns metadata as a flat object: {title, artist, isrc, album, label, ...}
 function extractAssetMetadata(asset: any): CMSAsset {

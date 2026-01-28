@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema } from "@shared/schema";
-import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, type CMSAsset, type CMSSearchResult } from "./youtube";
+import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
@@ -418,7 +418,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Create claimers from CMS ownership data
           const ownerMap = new Map<string, { mechanical: number; performance: number; sync: number }>();
           
-          // Aggregate ownership by owner name
+          // Aggregate ownership by owner ID
           const addOwnership = (entries: { owner: string; ratio: number }[] | undefined, type: 'mechanical' | 'performance' | 'sync') => {
             if (!entries) return;
             for (const entry of entries) {
@@ -438,12 +438,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
           addOwnership(hasPerformance ? asset.ownershipData?.performance : (hasGeneral ? asset.ownershipData?.general : undefined), 'performance');
           addOwnership(hasSync ? asset.ownershipData?.synchronization : (hasGeneral ? asset.ownershipData?.general : undefined), 'sync');
           
-          // Create claimer records
+          // Resolve owner IDs to display names
+          const ownerIds = Array.from(ownerMap.keys());
+          const ownerNames = ownerIds.length > 0 ? await resolveContentOwnerNames(ownerIds) : new Map();
+          
+          // Create claimer records with resolved names
           const ownerEntries = Array.from(ownerMap.entries());
-          for (const [ownerName, rights] of ownerEntries) {
+          for (const [ownerId, rights] of ownerEntries) {
+            const displayName = ownerNames.get(ownerId) || ownerId;
             await storage.createClaimer({
               compositionId: composition.id,
-              name: ownerName,
+              name: displayName,
               mechanicalRights: rights.mechanical || null,
               performanceRights: rights.performance || null,
               synchronizationRights: rights.sync || null,
@@ -537,10 +542,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
             addOwnership(hasPerformance ? asset.ownershipData?.performance : (hasGeneral ? asset.ownershipData?.general : undefined), 'performance');
             addOwnership(hasSync ? asset.ownershipData?.synchronization : (hasGeneral ? asset.ownershipData?.general : undefined), 'sync');
             
-            for (const [ownerName, rights] of Array.from(ownerMap.entries())) {
+            // Resolve owner IDs to display names
+            const ownerIds = Array.from(ownerMap.keys());
+            const ownerNames = ownerIds.length > 0 ? await resolveContentOwnerNames(ownerIds) : new Map();
+            
+            for (const [ownerId, rights] of Array.from(ownerMap.entries())) {
+              const displayName = ownerNames.get(ownerId) || ownerId;
               await storage.createClaimer({
                 compositionId: existing.id,
-                name: ownerName,
+                name: displayName,
                 mechanicalRights: rights.mechanical || null,
                 performanceRights: rights.performance || null,
                 synchronizationRights: rights.sync || null,
