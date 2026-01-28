@@ -59,6 +59,28 @@ export default function Dashboard() {
     },
   });
 
+  const mlcSyncMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest('POST', '/api/mlc/bulk-sync', { maxItems: 200 });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/stats/platforms'] });
+      toast({
+        title: "MLC Sync Complete",
+        description: `Processed ${data.processed} songs. Found ${data.found} in MLC database.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "MLC Sync Failed",
+        description: error?.message || "Could not sync MLC data. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
   const recentSongs = compositions.slice(0, 3);
   const conflicts = compositions.filter(c => c.ownershipStatus === 'conflict').length;
   const totalSongs = compositions.length;
@@ -168,6 +190,29 @@ export default function Dashboard() {
                       {syncMutation.isPending ? 'Syncing...' : 'Refresh All Data'}
                     </Button>
                   </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Building2 className="w-4 h-4" />
+                    MLC Registry
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    Auto-lookup MLC data for songs
+                  </p>
+                  <Button 
+                    variant="default"
+                    className="w-full" 
+                    data-testid="button-sync-mlc"
+                    onClick={() => mlcSyncMutation.mutate()}
+                    disabled={mlcSyncMutation.isPending}
+                  >
+                    {mlcSyncMutation.isPending ? 'Syncing MLC...' : 'Sync MLC Data'}
+                  </Button>
                 </CardContent>
               </Card>
 

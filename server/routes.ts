@@ -836,6 +836,96 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Bulk MLC sync - auto-populate MLC data for all compositions without MLC status
+  app.post("/api/mlc/bulk-sync", async (req, res) => {
+    try {
+      console.log('=== Starting Bulk MLC Sync ===');
+      const maxItems = req.body.maxItems || 100;
+      const forceUpdate = req.body.forceUpdate === true;
+      
+      // Get compositions without MLC status (or all if forceUpdate)
+      const allCompositions = await storage.getCompositions();
+      const toProcess = forceUpdate 
+        ? allCompositions.slice(0, maxItems)
+        : allCompositions.filter(c => !c.mlcStatus).slice(0, maxItems);
+      
+      console.log(`Processing ${toProcess.length} compositions for MLC lookup`);
+      
+      const results = {
+        processed: 0,
+        found: 0,
+        notFound: 0,
+        errors: 0,
+        details: [] as { title: string; status: string; mlcSongCode?: string }[]
+      };
+      
+      for (const comp of toProcess) {
+        try {
+          // Search MLC using title
+          const mlcResults = await searchMLCByTitle(comp.title, comp.writers || []);
+          
+          if (mlcResults.length > 0 && mlcResults[0].mlcSongCode) {
+            const workDetails = await getMLCWorkDetails(mlcResults[0].mlcSongCode);
+            
+            if (workDetails) {
+              // Update composition with MLC data
+              await storage.updateComposition(comp.id, {
+                mlcStatus: 'verified',
+                mlcVerifiedAt: new Date(),
+                mlcNotes: `MLC Song Code: ${workDetails.mlcSongCode}. Publishers: ${
+                  workDetails.publishers?.map(p => p.publisherName).join(', ') || 'None listed'
+                }`
+              });
+              
+              results.found++;
+              results.details.push({ 
+                title: comp.title, 
+                status: 'found', 
+                mlcSongCode: workDetails.mlcSongCode 
+              });
+              console.log(`✓ MLC found: ${comp.title} -> ${workDetails.mlcSongCode}`);
+            } else {
+              await storage.updateComposition(comp.id, {
+                mlcStatus: 'not_found',
+                mlcNotes: 'No details available for matched MLC code'
+              });
+              results.notFound++;
+              results.details.push({ title: comp.title, status: 'not_found' });
+            }
+          } else {
+            await storage.updateComposition(comp.id, {
+              mlcStatus: 'not_found',
+              mlcNotes: 'No matching works in MLC database'
+            });
+            results.notFound++;
+            results.details.push({ title: comp.title, status: 'not_found' });
+            console.log(`✗ MLC not found: ${comp.title}`);
+          }
+          
+          results.processed++;
+          
+          // Add a small delay between API calls to avoid rate limiting
+          await new Promise(resolve => setTimeout(resolve, 200));
+        } catch (err: any) {
+          console.error(`Error processing ${comp.title}:`, err.message);
+          results.errors++;
+          results.details.push({ title: comp.title, status: 'error' });
+        }
+      }
+      
+      console.log(`=== Bulk MLC Sync Complete ===`);
+      console.log(`Processed: ${results.processed}, Found: ${results.found}, Not Found: ${results.notFound}, Errors: ${results.errors}`);
+      
+      res.json({
+        message: `Processed ${results.processed} compositions`,
+        ...results
+      });
+    } catch (error: any) {
+      console.error('Bulk MLC sync error:', error.message);
+      res.status(500).json({ error: `MLC sync failed: ${error.message}` });
+    }
+  });
+
   // Get detailed ownership data from YouTube CMS by territory (mirrors CMS ownership view)
   app.get("/api/compositions/:id/youtube-ownership", async (req, res) => {
     try {
