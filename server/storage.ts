@@ -23,7 +23,9 @@ export interface IStorage {
   searchAndFilterCompositions(query: string | null, status: string | null): Promise<Composition[]>;
   
   getClaimersForComposition(compositionId: string): Promise<Claimer[]>;
+  getAllClaimers(): Promise<Claimer[]>;
   createClaimer(claimer: InsertClaimer): Promise<Claimer>;
+  updateClaimer(id: string, updates: Partial<InsertClaimer>): Promise<Claimer | undefined>;
   updateClaimerWallet(id: string, walletAddress?: string, walletId?: string): Promise<Claimer | undefined>;
   deleteClaimersForComposition(compositionId: string): Promise<void>;
   
@@ -191,8 +193,20 @@ export class PostgresStorage implements IStorage {
     return await db.select().from(claimers).where(eq(claimers.compositionId, compositionId));
   }
 
+  async getAllClaimers(): Promise<Claimer[]> {
+    return await db.select().from(claimers);
+  }
+
   async createClaimer(insertClaimer: InsertClaimer): Promise<Claimer> {
     const result = await db.insert(claimers).values(insertClaimer).returning();
+    return result[0];
+  }
+
+  async updateClaimer(id: string, updates: Partial<InsertClaimer>): Promise<Claimer | undefined> {
+    const result = await db.update(claimers)
+      .set(updates)
+      .where(eq(claimers.id, id))
+      .returning();
     return result[0];
   }
 

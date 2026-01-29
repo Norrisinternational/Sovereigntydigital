@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema } from "@shared/schema";
+import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema, type Claimer } from "@shared/schema";
 import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
@@ -702,6 +702,53 @@ export async function registerRoutes(app: Express): Promise<Server> {
         : 'Failed to sync YouTube data. Please check your connection and try again.';
       
       res.status(500).json({ error: errorMessage });
+    }
+  });
+
+  // Resolve unresolved content owner names in claimers table
+  app.post("/api/youtube/resolve-claimers", async (req, res) => {
+    try {
+      // Get all distinct claimer names that look like content owner IDs (base64-like strings)
+      const allClaimers = await storage.getAllClaimers();
+      const unresolvedClaimers = allClaimers.filter((c: Claimer) => 
+        c.name && /^[A-Za-z0-9_-]{20,}$/.test(c.name) && 
+        !c.name.includes(' ') && !c.name.includes('.')
+      );
+      
+      // Get unique unresolved names
+      const unresolvedNames = Array.from(new Set(unresolvedClaimers.map((c: Claimer) => c.name)));
+      console.log(`Found ${unresolvedNames.length} unresolved content owner IDs to resolve`);
+      
+      if (unresolvedNames.length === 0) {
+        return res.json({ message: 'All claimer names are already resolved', resolved: 0 });
+      }
+      
+      // Resolve names via YouTube API
+      const resolvedNames = await resolveContentOwnerNames(unresolvedNames);
+      
+      // Update database with resolved names
+      let updatedCount = 0;
+      const entries = Array.from(resolvedNames.entries());
+      for (const [oldName, newName] of entries) {
+        if (oldName !== newName) {
+          // Update all claimers with this old name
+          const claimersToUpdate = unresolvedClaimers.filter((c: Claimer) => c.name === oldName);
+          for (const claimer of claimersToUpdate) {
+            await storage.updateClaimer(claimer.id, { name: newName });
+            updatedCount++;
+          }
+          console.log(`Resolved: ${oldName} -> ${newName} (${claimersToUpdate.length} claimers)`);
+        }
+      }
+      
+      res.json({ 
+        message: `Resolved ${updatedCount} claimer names`,
+        resolved: updatedCount,
+        total: unresolvedNames.length
+      });
+    } catch (error: any) {
+      console.error('Error resolving claimer names:', error);
+      res.status(500).json({ error: 'Failed to resolve claimer names' });
     }
   });
 
