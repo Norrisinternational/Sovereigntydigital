@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema, type Claimer } from "@shared/schema";
-import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, type CMSAsset, type CMSSearchResult } from "./youtube";
+import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, fetchAssetDetailsByIds, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
@@ -702,6 +702,60 @@ export async function registerRoutes(app: Express): Promise<Server> {
         : 'Failed to sync YouTube data. Please check your connection and try again.';
       
       res.status(500).json({ error: errorMessage });
+    }
+  });
+
+  // Fix compositions that have asset IDs as titles instead of real song names
+  app.post("/api/youtube/fix-titles", async (req, res) => {
+    try {
+      // Find compositions with asset ID-like titles (alphanumeric strings without spaces)
+      const allCompositions = await storage.getCompositions();
+      const compositionsToFix = allCompositions.filter(c => 
+        c.ytAssetId && 
+        (c.title === c.ytAssetId || /^[A-Z0-9]{10,}$/i.test(c.title))
+      );
+      
+      if (compositionsToFix.length === 0) {
+        return res.json({ message: 'All compositions have proper titles', fixed: 0 });
+      }
+      
+      console.log(`Found ${compositionsToFix.length} compositions with asset ID titles to fix`);
+      
+      // Fetch fresh metadata for these assets
+      const assetIds = compositionsToFix.map(c => c.ytAssetId!);
+      const assetDetails = await fetchAssetDetailsByIds(assetIds);
+      
+      // Create a map of asset ID to metadata
+      const assetMap = new Map(assetDetails.map(a => [a.id, a]));
+      
+      let fixedCount = 0;
+      for (const composition of compositionsToFix) {
+        const assetDetail = assetMap.get(composition.ytAssetId!);
+        if (assetDetail && assetDetail.title && assetDetail.title !== composition.ytAssetId) {
+          // Update the composition with proper metadata
+          const updates: any = { title: assetDetail.title };
+          
+          if (assetDetail.iswc && !composition.iswc) {
+            updates.iswc = assetDetail.iswc;
+          }
+          if (assetDetail.writers?.length && !composition.writers?.length) {
+            updates.writers = assetDetail.writers;
+          }
+          
+          await storage.updateComposition(composition.id, updates);
+          fixedCount++;
+          console.log(`Fixed: ${composition.ytAssetId} -> ${assetDetail.title}`);
+        }
+      }
+      
+      res.json({ 
+        message: `Fixed ${fixedCount} composition titles`,
+        fixed: fixedCount,
+        total: compositionsToFix.length
+      });
+    } catch (error: any) {
+      console.error('Error fixing titles:', error);
+      res.status(500).json({ error: 'Failed to fix titles' });
     }
   });
 

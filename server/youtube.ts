@@ -593,6 +593,64 @@ export async function fetchAllCMSAssets(
   }
 }
 
+// Fetch details for specific assets by ID - used for fixing missing metadata
+export async function fetchAssetDetailsByIds(assetIds: string[]): Promise<CMSAsset[]> {
+  try {
+    const accessToken = await getAccessToken();
+    if (!accessToken) {
+      console.log('No access token available for fetching asset details');
+      return [];
+    }
+    
+    const contentOwner = await getContentOwner();
+    if (!contentOwner) {
+      console.log('No content owner available for fetching asset details');
+      return [];
+    }
+    
+    console.log(`Fetching details for ${assetIds.length} assets...`);
+    const results: CMSAsset[] = [];
+    
+    // Process in batches of 50 (API limit)
+    for (let i = 0; i < assetIds.length; i += 50) {
+      const batch = assetIds.slice(i, i + 50);
+      
+      const detailsUrl = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+      detailsUrl.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+      detailsUrl.searchParams.append('id', batch.join(','));
+      detailsUrl.searchParams.append('fetchMetadata', 'effective');
+      detailsUrl.searchParams.append('fetchOwnership', 'effective');
+      
+      const response = await fetch(detailsUrl.toString(), {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Accept': 'application/json',
+        },
+      });
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error(`Error fetching batch ${i/50 + 1}:`, response.status, errorText);
+        continue;
+      }
+      
+      const data = await response.json();
+      const assets = data.items || [];
+      
+      for (const asset of assets) {
+        results.push(extractAssetMetadata(asset));
+      }
+      
+      console.log(`  Batch ${i/50 + 1}: Got ${assets.length} assets with metadata`);
+    }
+    
+    return results;
+  } catch (error: any) {
+    console.error('Error fetching asset details:', error.message);
+    return [];
+  }
+}
+
 // Legacy function for backward compatibility - converts CMSAsset to YouTubeVideo format
 export async function fetchCMSAssets(maxResults: number = 500): Promise<YouTubeVideo[]> {
   try {
