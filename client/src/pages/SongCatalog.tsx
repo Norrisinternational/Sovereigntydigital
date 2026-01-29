@@ -17,10 +17,22 @@ export default function SongCatalog() {
   const queryParams = new URLSearchParams();
   if (searchQuery) queryParams.set('search', searchQuery);
   if (activeFilter !== 'all') queryParams.set('filter', activeFilter);
+  queryParams.set('includeClaimers', 'true');
   const queryString = queryParams.toString();
-  const queryUrl = queryString ? `/api/compositions?${queryString}` : '/api/compositions';
+  const queryUrl = `/api/compositions?${queryString}`;
 
-  const { data: compositions = [], isLoading } = useQuery<Composition[]>({
+  interface ClaimerInfo {
+    name: string;
+    mechanicalShare: number;
+    performanceShare: number;
+    synchronizationShare: number;
+  }
+  
+  interface CompositionWithClaimers extends Composition {
+    claimers?: ClaimerInfo[];
+  }
+
+  const { data: compositions = [], isLoading } = useQuery<CompositionWithClaimers[]>({
     queryKey: [queryUrl],
   });
 
@@ -73,6 +85,7 @@ export default function SongCatalog() {
               ytAssetId={song.ytAssetId}
               iswc={song.iswc || undefined}
               writers={song.writers || []}
+              publishers={song.claimers}
               mechanicalRights={song.mechanicalRights}
               performanceRights={song.performanceRights}
               synchronizationRights={song.synchronizationRights}

@@ -186,10 +186,10 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
 
     console.log(`Searching MLC for: "${title}" with writers: ${writers?.join(', ') || 'none'}`);
 
-    // Use idToken as the Bearer token (per MLC API documentation)
     const requestBody = JSON.stringify(searchQuery);
     console.log('MLC search request body:', requestBody);
     
+    // MLC API requires idToken for Bearer authentication
     const response = await fetch('https://public-api.themlc.com/search/songcode', {
       method: 'POST',
       headers: {

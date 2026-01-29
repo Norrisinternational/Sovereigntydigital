@@ -6,12 +6,20 @@ import { Eye, MoreVertical, Shield } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
+interface ClaimerInfo {
+  name: string;
+  mechanicalShare: number;
+  performanceShare: number;
+  synchronizationShare: number;
+}
+
 interface SongCardProps {
   compositionId: string;
   title: string;
   ytAssetId: string;
   iswc?: string;
   writers: string[];
+  publishers?: ClaimerInfo[];
   mechanicalRights: number;
   performanceRights: number;
   synchronizationRights: number;
@@ -29,6 +37,7 @@ export default function SongCard({
   ytAssetId,
   iswc,
   writers,
+  publishers,
   mechanicalRights,
   performanceRights,
   synchronizationRights,
@@ -97,6 +106,23 @@ export default function SongCard({
             )}
           </div>
         </div>
+
+        {publishers && publishers.length > 0 && (
+          <div>
+            <div className="text-sm text-muted-foreground mb-1">Publishers</div>
+            <div className="text-xs space-y-1">
+              {publishers.slice(0, 3).map((pub, i) => (
+                <div key={i} className="flex items-center justify-between gap-2">
+                  <span className="line-clamp-1 flex-1" data-testid={`text-publisher-${i}`}>{pub.name}</span>
+                  <span className="text-muted-foreground shrink-0">{pub.mechanicalShare}%</span>
+                </div>
+              ))}
+              {publishers.length > 3 && (
+                <span className="text-muted-foreground">+{publishers.length - 3} more</span>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-3">
           <div className="grid grid-cols-3 gap-2 text-xs">

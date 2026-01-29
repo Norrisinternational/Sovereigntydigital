@@ -11,12 +11,31 @@ import { validateWebhookUrl, sendWebhook, sendSyncCompletedWebhook, sendConflict
 export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/compositions", async (req, res) => {
     try {
-      const { search, filter } = req.query;
+      const { search, filter, includeClaimers } = req.query;
       
       const searchQuery = search && typeof search === 'string' ? search : null;
       const filterStatus = filter && typeof filter === 'string' ? filter : null;
       
       const compositions = await storage.searchAndFilterCompositions(searchQuery, filterStatus);
+      
+      // Optionally include claimers (publishers) for each composition
+      if (includeClaimers === 'true') {
+        const compositionsWithClaimers = await Promise.all(
+          compositions.map(async (comp) => {
+            const claimers = await storage.getClaimersForComposition(comp.id);
+            return {
+              ...comp,
+              claimers: claimers.map(c => ({
+                name: c.name,
+                mechanicalShare: c.mechanicalRights || 0,
+                performanceShare: c.performanceRights || 0,
+                synchronizationShare: c.synchronizationRights || 0,
+              })),
+            };
+          })
+        );
+        return res.json(compositionsWithClaimers);
+      }
       
       res.json(compositions);
     } catch (error) {
