@@ -1613,12 +1613,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
-      // Update composition
-      const updatedComposition = await storage.updateComposition(composition.id, updates);
+      // Only call updateComposition if there is actually something to change
+      const updatedComposition = Object.keys(updates).length > 0
+        ? await storage.updateComposition(composition.id, updates)
+        : composition;
       
       const message = claimerRights.size > 0 
         ? `Synced ${createdClaimers.length} claimers and ${ownershipDetails.writers?.length || 0} writers from YouTube CMS`
-        : `Metadata refreshed. YouTube CMS returned no ownership data — existing rights preserved.`;
+        : `No ownership data returned from YouTube CMS — existing rights preserved.`;
       
       res.json({
         success: true,

@@ -1110,7 +1110,9 @@ export async function getAssetOwnershipDetails(assetId: string): Promise<Detaile
       const territoryMap = new Map<string, { name: string; ratio: number }[]>();
       
       for (const entry of ownershipArray) {
-        const owner = entry.owner || 'Unknown';
+        // Resolve content owner ID to display name (e.g. ZqkBNuL8OPebXej9Imk1Xg → Sovereignty Digital)
+        const rawOwner = entry.owner || 'Unknown';
+        const owner = rawOwner === contentOwner.id ? contentOwner.displayName : rawOwner;
         const ratio = entry.ratio || 0;
         const territories = entry.territories || [];
         
@@ -1205,7 +1207,9 @@ export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
     const processOwnershipEntries = (entries: any[], rightType: string, source: 'effective' | 'conflict') => {
       const arr = Array.isArray(entries) ? entries : entries ? [entries] : [];
       for (const entry of arr) {
-        const name = entry.owner || 'Unknown';
+        const rawName = entry.owner || 'Unknown';
+        // Resolve content owner ID to display name
+        const name = rawName === contentOwner.id ? contentOwner.displayName : rawName;
         const ratio = typeof entry.ratio === 'number' ? entry.ratio : 0;
         const territories: string[] = entry.territories || [];
 
