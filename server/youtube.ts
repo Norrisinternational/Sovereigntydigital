@@ -1188,6 +1188,7 @@ export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
 
     const claimantMap = new Map<string, {
       name: string;
+      general?: number;
       mechanical?: number;
       performance?: number;
       synchronization?: number;
@@ -1199,7 +1200,7 @@ export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
       const arr = Array.isArray(entries) ? entries : entries ? [entries] : [];
       for (const entry of arr) {
         const name = entry.owner || 'Unknown';
-        const ratio = entry.ratio || 0;
+        const ratio = typeof entry.ratio === 'number' ? entry.ratio : 0;
         const territories: string[] = entry.territories || [];
 
         if (!claimantMap.has(name)) {
@@ -1226,6 +1227,19 @@ export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
       if (asset.ownershipConflicts.general)         processOwnershipEntries(asset.ownershipConflicts.general, 'general', 'conflict');
     }
 
+    // For sound recording assets, YouTube uses 'general' to cover all right types.
+    // Copy general into the specific types so they display correctly in the table.
+    for (const claimant of claimantMap.values()) {
+      if (claimant.general !== undefined) {
+        if (claimant.mechanical === undefined) claimant.mechanical = claimant.general;
+        if (claimant.performance === undefined) claimant.performance = claimant.general;
+        if (claimant.synchronization === undefined) claimant.synchronization = claimant.general;
+      }
+    }
+
+    // Determine whether asset uses general vs specific right types
+    const usesGeneralRights = !!(asset.ownership?.general) && !asset.ownership?.mechanical && !asset.ownership?.performance && !asset.ownership?.synchronization;
+
     const claimants = Array.from(claimantMap.values()).map(c => ({
       ...c,
       territories: Array.from(c.territories).sort(),
@@ -1239,6 +1253,7 @@ export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
       type: asset.type,
       iswc: asset.metadata?.music?.iswc,
       hasConflicts: !!asset.ownershipConflicts,
+      usesGeneralRights,
       claimants,
       societies,
       rawOwnership: asset.ownership,

@@ -690,6 +690,13 @@ export default function SongDetail() {
                 </div>
               ) : (
                 <div className="space-y-6">
+                  {globalOwnership.usesGeneralRights && (
+                    <div className="flex items-center gap-2 text-muted-foreground bg-muted/50 p-3 rounded-md text-sm">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>This is a sound recording asset — YouTube stores ownership as general rights covering mechanical, performance, and sync equally.</span>
+                    </div>
+                  )}
+
                   {globalOwnership.hasConflicts && (
                     <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950 p-3 rounded-md">
                       <AlertCircle className="w-4 h-4 shrink-0" />
