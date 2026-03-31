@@ -759,6 +759,127 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Bulk sync ownership for compositions with valid CMS asset IDs but 0% rights
+  app.post("/api/youtube/bulk-sync-ownership", async (req, res) => {
+    try {
+      const allCompositions = await storage.getCompositions();
+      const toSync = allCompositions.filter(c =>
+        c.ytAssetId &&
+        /^A\d+$/.test(c.ytAssetId) &&
+        (c.mechanicalRights === 0 || c.mechanicalRights === null) &&
+        (c.performanceRights === 0 || c.performanceRights === null) &&
+        (c.synchronizationRights === 0 || c.synchronizationRights === null)
+      );
+
+      if (toSync.length === 0) {
+        return res.json({ message: 'No compositions need ownership sync', synced: 0, total: 0 });
+      }
+
+      console.log(`Found ${toSync.length} compositions to bulk sync ownership`);
+
+      let synced = 0;
+      let failed = 0;
+      const errors: string[] = [];
+
+      for (const composition of toSync) {
+        try {
+          const ownershipDetails = await getAssetOwnershipDetails(composition.ytAssetId!);
+          if (!ownershipDetails) {
+            failed++;
+            continue;
+          }
+
+          const updates: any = {};
+          if (ownershipDetails.writers && ownershipDetails.writers.length > 0 && !composition.writers?.length) {
+            updates.writers = ownershipDetails.writers;
+          }
+          if (ownershipDetails.iswc && !composition.iswc) {
+            updates.iswc = ownershipDetails.iswc;
+          }
+
+          const claimerRights: Map<string, { mechanical: number; performance: number; sync: number }> = new Map();
+
+          const aggregateRights = (ownershipType: any[] | undefined, rightType: 'mechanical' | 'performance' | 'sync') => {
+            if (!ownershipType || ownershipType.length === 0) return;
+            const targetTerritory = ownershipType.find((t: any) => t.territory === 'US') || ownershipType[0];
+            if (!targetTerritory?.owners) return;
+            for (const owner of targetTerritory.owners) {
+              const ownerName = owner.name?.trim();
+              if (!ownerName) continue;
+              if (!claimerRights.has(ownerName)) {
+                claimerRights.set(ownerName, { mechanical: 0, performance: 0, sync: 0 });
+              }
+              const rights = claimerRights.get(ownerName)!;
+              rights[rightType] = typeof owner.ratio === 'number' ? owner.ratio : 0;
+            }
+          };
+
+          if (ownershipDetails.ownership) {
+            aggregateRights(ownershipDetails.ownership.mechanical, 'mechanical');
+            aggregateRights(ownershipDetails.ownership.performance, 'performance');
+            aggregateRights(ownershipDetails.ownership.synchronization, 'sync');
+            if (ownershipDetails.ownership.general && claimerRights.size === 0) {
+              aggregateRights(ownershipDetails.ownership.general, 'mechanical');
+              aggregateRights(ownershipDetails.ownership.general, 'performance');
+              aggregateRights(ownershipDetails.ownership.general, 'sync');
+            }
+          }
+
+          let totalMech = 0, totalPerf = 0, totalSync = 0;
+          Array.from(claimerRights.values()).forEach(rights => {
+            totalMech += rights.mechanical;
+            totalPerf += rights.performance;
+            totalSync += rights.sync;
+          });
+
+          updates.mechanicalRights = totalMech;
+          updates.performanceRights = totalPerf;
+          updates.synchronizationRights = totalSync;
+          updates.ownershipStatus = calculateOwnershipStatus(totalMech, totalPerf, totalSync);
+
+          await storage.updateComposition(composition.id, updates);
+
+          if (claimerRights.size > 0) {
+            await storage.deleteClaimersForComposition(composition.id);
+            const entries = Array.from(claimerRights.entries());
+            for (const [name, rights] of entries) {
+              await storage.createClaimer({
+                compositionId: composition.id,
+                name,
+                mechanicalRights: rights.mechanical,
+                performanceRights: rights.performance,
+                synchronizationRights: rights.sync,
+              });
+            }
+          }
+
+          synced++;
+          console.log(`Synced ownership for: ${composition.ytAssetId} (${composition.title})`);
+
+          // Small delay to avoid rate limiting
+          if (synced % 10 === 0) {
+            await new Promise(resolve => setTimeout(resolve, 500));
+          }
+        } catch (err: any) {
+          failed++;
+          errors.push(`${composition.ytAssetId}: ${err.message}`);
+          console.error(`Failed to sync ${composition.ytAssetId}:`, err.message);
+        }
+      }
+
+      res.json({
+        message: `Synced ownership for ${synced} compositions (${failed} failed)`,
+        synced,
+        failed,
+        total: toSync.length,
+        errors: errors.slice(0, 10),
+      });
+    } catch (error: any) {
+      console.error('Error bulk syncing ownership:', error);
+      res.status(500).json({ error: 'Failed to bulk sync ownership' });
+    }
+  });
+
   // Resolve unresolved content owner names in claimers table
   app.post("/api/youtube/resolve-claimers", async (req, res) => {
     try {

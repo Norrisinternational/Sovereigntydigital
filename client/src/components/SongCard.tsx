@@ -1,10 +1,14 @@
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import StatusBadge from "./StatusBadge";
 import VerificationDialog, { getVerificationBadge } from "./VerificationDialog";
-import { Eye, MoreVertical, Shield } from "lucide-react";
+import { Eye, MoreVertical, Shield, AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+
+const hasUnknownTitle = (title: string, ytAssetId: string) =>
+  title === ytAssetId || /^[A-Z0-9]{10,}$/i.test(title);
 
 interface ClaimerInfo {
   name: string;
@@ -53,6 +57,7 @@ export default function SongCard({
   const [verifyPlatform, setVerifyPlatform] = useState<"bmi" | "mlc">("bmi");
   
   const displayWriters = showAllWriters ? writers : writers.slice(0, 3);
+  const isUnknownTitle = hasUnknownTitle(title, ytAssetId);
   
   const handleVerify = (platform: "bmi" | "mlc") => {
     setVerifyPlatform(platform);
@@ -72,7 +77,17 @@ export default function SongCard({
       />
       <Card className="hover-elevate" data-testid={`card-song-${ytAssetId}`}>
       <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 pb-2">
-        <CardTitle className="text-lg font-semibold line-clamp-2">{title}</CardTitle>
+        <div className="flex-1 min-w-0">
+          <CardTitle className={cn("text-lg font-semibold line-clamp-2", isUnknownTitle && "text-muted-foreground font-mono text-sm")}>
+            {isUnknownTitle ? ytAssetId : title}
+          </CardTitle>
+          {isUnknownTitle && (
+            <div className="flex items-center gap-1 mt-1">
+              <AlertTriangle className="w-3 h-3 text-yellow-500" />
+              <span className="text-xs text-yellow-600 dark:text-yellow-400">No metadata in CMS</span>
+            </div>
+          )}
+        </div>
         <StatusBadge status={ownershipStatus} />
       </CardHeader>
       <CardContent className="space-y-2">

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, ExternalLink, Loader2, CheckCircle2, AlertCircle, Building2, User, Globe, Music, RefreshCw } from "lucide-react";
+import { ArrowLeft, ExternalLink, Loader2, CheckCircle2, AlertCircle, Building2, User, Globe, Music, RefreshCw, AlertTriangle } from "lucide-react";
 import { Link, useRoute } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -242,7 +242,17 @@ export default function SongDetail() {
         <div className="flex-1">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h1 className="text-3xl font-bold">{composition.title}</h1>
+              {composition.title === composition.ytAssetId || (composition.ytAssetId && /^[A-Z0-9]{10,}$/i.test(composition.title)) ? (
+                <>
+                  <div className="flex items-center gap-2 mb-1">
+                    <AlertTriangle className="w-4 h-4 text-yellow-500" />
+                    <span className="text-sm text-yellow-600 dark:text-yellow-400">No metadata in CMS</span>
+                  </div>
+                  <h1 className="text-2xl font-bold font-mono text-muted-foreground">{composition.ytAssetId}</h1>
+                </>
+              ) : (
+                <h1 className="text-3xl font-bold">{composition.title}</h1>
+              )}
               <p className="text-muted-foreground mt-1">
                 Asset ID: {composition.ytAssetId}
               </p>
@@ -323,6 +333,37 @@ export default function SongDetail() {
                 <div key={index} className="text-sm">{writer}</div>
               ))}
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {hasValidAssetId &&
+        composition.mechanicalRights === 0 &&
+        composition.performanceRights === 0 &&
+        composition.synchronizationRights === 0 && (
+        <Card className="border-orange-500/40 bg-orange-500/5">
+          <CardContent className="flex items-start gap-4 pt-4">
+            <AlertTriangle className="w-5 h-5 text-orange-500 shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-sm">No ownership data recorded</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                This composition has a valid YouTube CMS asset ID but shows 0% for all rights types. 
+                Sync from CMS to pull the current ownership claims.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => syncOwnershipMutation.mutate()}
+              disabled={syncOwnershipMutation.isPending}
+              data-testid="button-sync-banner"
+            >
+              {syncOwnershipMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <RefreshCw className="w-4 h-4 mr-2" />
+              )}
+              Sync Now
+            </Button>
           </CardContent>
         </Card>
       )}

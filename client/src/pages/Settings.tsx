@@ -23,7 +23,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2, Copy } from "lucide-react";
+import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2, Copy, Wrench, RefreshCw, Tag, Users } from "lucide-react";
 import { SiCoinbase } from "react-icons/si";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -304,6 +304,69 @@ export default function Settings() {
       setWebhookTestLoading(false);
     }
   };
+
+  const fixTitlesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest('POST', '/api/youtube/fix-titles');
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      toast({
+        title: "Titles Fixed",
+        description: data.message || `Fixed ${data.fixed} composition titles`,
+      });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to fix titles.", variant: "destructive" });
+    },
+  });
+
+  const bulkSyncOwnershipMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest('POST', '/api/youtube/bulk-sync-ownership');
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      toast({
+        title: "Ownership Synced",
+        description: data.message || `Synced ${data.synced} compositions`,
+      });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to bulk sync ownership.", variant: "destructive" });
+    },
+  });
+
+  const resolveClaimersMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest('POST', '/api/youtube/resolve-claimers');
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      toast({
+        title: "Claimers Resolved",
+        description: data.message || `Resolved ${data.resolved} claimer names`,
+      });
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to resolve claimer names.", variant: "destructive" });
+    },
+  });
+
+  const unknownTitleCount = compositions.filter(c =>
+    c.ytAssetId && (c.title === c.ytAssetId || /^[A-Z0-9]{10,}$/i.test(c.title))
+  ).length;
+
+  const zeroRightsCount = compositions.filter(c =>
+    c.ytAssetId &&
+    /^A\d+$/.test(c.ytAssetId) &&
+    c.mechanicalRights === 0 &&
+    c.performanceRights === 0 &&
+    c.synchronizationRights === 0
+  ).length;
 
   // Sync webhook URL state with fetched data
   useEffect(() => {
@@ -909,7 +972,7 @@ export default function Settings() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="general" className="mt-4">
+        <TabsContent value="general" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
               <CardTitle>General Settings</CardTitle>
@@ -929,6 +992,114 @@ export default function Settings() {
                     <span>MLC Public API</span>
                     <Badge className="bg-green-500/20 text-green-700 dark:text-green-400">Connected</Badge>
                   </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Wrench className="w-5 h-5" />
+                Data Quality Tools
+              </CardTitle>
+              <CardDescription>
+                Repair and improve your catalog data by syncing from YouTube CMS
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-2">
+                <div className="p-3 bg-muted rounded-lg text-center">
+                  <div className="text-2xl font-bold">{compositions.length}</div>
+                  <div className="text-xs text-muted-foreground mt-1">Total Compositions</div>
+                </div>
+                <div className="p-3 bg-yellow-500/10 rounded-lg text-center">
+                  <div className="text-2xl font-bold text-yellow-600 dark:text-yellow-400">{unknownTitleCount}</div>
+                  <div className="text-xs text-muted-foreground mt-1">Unknown Titles</div>
+                </div>
+                <div className="p-3 bg-orange-500/10 rounded-lg text-center">
+                  <div className="text-2xl font-bold text-orange-600 dark:text-orange-400">{zeroRightsCount}</div>
+                  <div className="text-xs text-muted-foreground mt-1">Missing Ownership Data</div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-4 p-3 border rounded-lg">
+                  <div className="flex items-start gap-3">
+                    <Tag className="w-5 h-5 mt-0.5 text-muted-foreground shrink-0" />
+                    <div>
+                      <div className="font-medium text-sm">Fix Unknown Titles</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        Fetches real song names from YouTube CMS for {unknownTitleCount} compositions still showing asset IDs as titles
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => fixTitlesMutation.mutate()}
+                    disabled={fixTitlesMutation.isPending || unknownTitleCount === 0}
+                    data-testid="button-fix-titles"
+                  >
+                    {fixTitlesMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <Tag className="w-4 h-4 mr-2" />
+                    )}
+                    Fix Titles
+                  </Button>
+                </div>
+
+                <div className="flex items-start justify-between gap-4 p-3 border rounded-lg">
+                  <div className="flex items-start gap-3">
+                    <RefreshCw className="w-5 h-5 mt-0.5 text-muted-foreground shrink-0" />
+                    <div>
+                      <div className="font-medium text-sm">Sync Missing Ownership</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        Pulls ownership percentages from YouTube CMS for {zeroRightsCount} compositions with 0% rights. May take a few minutes.
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => bulkSyncOwnershipMutation.mutate()}
+                    disabled={bulkSyncOwnershipMutation.isPending || zeroRightsCount === 0}
+                    data-testid="button-bulk-sync-ownership"
+                  >
+                    {bulkSyncOwnershipMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-4 h-4 mr-2" />
+                    )}
+                    Sync Ownership
+                  </Button>
+                </div>
+
+                <div className="flex items-start justify-between gap-4 p-3 border rounded-lg">
+                  <div className="flex items-start gap-3">
+                    <Users className="w-5 h-5 mt-0.5 text-muted-foreground shrink-0" />
+                    <div>
+                      <div className="font-medium text-sm">Resolve Claimer Names</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        Converts raw YouTube content owner IDs into readable publisher names (e.g., UMG, SME, WMG)
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => resolveClaimersMutation.mutate()}
+                    disabled={resolveClaimersMutation.isPending}
+                    data-testid="button-resolve-claimers"
+                  >
+                    {resolveClaimersMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <Users className="w-4 h-4 mr-2" />
+                    )}
+                    Resolve Names
+                  </Button>
                 </div>
               </div>
             </CardContent>
