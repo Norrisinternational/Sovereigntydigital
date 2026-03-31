@@ -1065,12 +1065,18 @@ export async function getAssetOwnershipDetails(assetId: string): Promise<Detaile
       return null;
     }
 
-    // Log raw ownership structure for debugging
-    console.log('Asset ownership structure:', JSON.stringify(asset.ownership, null, 2).substring(0, 1000));
+    // Log full asset structure for debugging (especially for AA-prefix composition share IDs)
+    console.log(`Asset ${assetId} type: ${asset.type}`);
+    console.log(`Asset metadata keys:`, Object.keys(asset.metadata || {}));
+    console.log('Asset ownership structure:', JSON.stringify(asset.ownership, null, 2).substring(0, 2000));
+    if (asset.metadata?.music) {
+      console.log('Music metadata title:', asset.metadata.music.title);
+    }
 
     // Extract metadata - music compositions have metadata in .metadata.music
+    // Composition shares may have metadata directly without a 'music' sub-object
     const metadata = asset.metadata?.music || asset.metadata || {};
-    const title = metadata.title || asset.id;
+    const title = metadata.title || asset.metadata?.music?.title || null;
     
     // Extract writers from composer and writer fields
     const writers: string[] = [];

@@ -1522,8 +1522,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: 'Could not fetch ownership data from YouTube CMS' });
       }
 
-      // Update composition with writers from YouTube CMS
+      // Update composition with data from YouTube CMS
       const updates: any = {};
+
+      // Update title if YouTube returned one and the current title looks like an asset ID
+      if (ownershipDetails.title) {
+        const currentTitle = composition.title || '';
+        const titleLooksLikeAssetId = /^A[A-Z0-9]{5,}$/i.test(currentTitle) || currentTitle === composition.ytAssetId;
+        if (titleLooksLikeAssetId) {
+          updates.title = ownershipDetails.title;
+        }
+      }
+
       if (ownershipDetails.writers && ownershipDetails.writers.length > 0) {
         updates.writers = ownershipDetails.writers;
       }
@@ -1570,27 +1580,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
-      // Calculate totals for composition
-      let totalMech = 0, totalPerf = 0, totalSync = 0;
-      Array.from(claimerRights.values()).forEach(rights => {
-        totalMech += rights.mechanical;
-        totalPerf += rights.performance;
-        totalSync += rights.sync;
-      });
-      
-      updates.mechanicalRights = totalMech;
-      updates.performanceRights = totalPerf;
-      updates.synchronizationRights = totalSync;
-      updates.ownershipStatus = calculateOwnershipStatus(totalMech, totalPerf, totalSync);
-      
-      // Update composition
-      const updatedComposition = await storage.updateComposition(composition.id, updates);
-      
-      // Only delete and replace claimers if we have ownership data to replace them with
+      // Only update rights and claimers when the API returned actual ownership data.
+      // If YouTube returns an empty ownership object, preserve whatever is already in the DB.
       let createdClaimers: any[] = [];
+      let totalMech = 0, totalPerf = 0, totalSync = 0;
+
       if (claimerRights.size > 0) {
+        Array.from(claimerRights.values()).forEach(rights => {
+          totalMech += rights.mechanical;
+          totalPerf += rights.performance;
+          totalSync += rights.sync;
+        });
+
+        updates.mechanicalRights = totalMech;
+        updates.performanceRights = totalPerf;
+        updates.synchronizationRights = totalSync;
+        updates.ownershipStatus = calculateOwnershipStatus(totalMech, totalPerf, totalSync);
+
+        // Replace claimers with fresh data from YouTube CMS
         await storage.deleteClaimersForComposition(composition.id);
-        
         const entries = Array.from(claimerRights.entries());
         for (let i = 0; i < entries.length; i++) {
           const [name, rights] = entries[i];
@@ -1605,9 +1613,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
+      // Update composition
+      const updatedComposition = await storage.updateComposition(composition.id, updates);
+      
       const message = claimerRights.size > 0 
         ? `Synced ${createdClaimers.length} claimers and ${ownershipDetails.writers?.length || 0} writers from YouTube CMS`
-        : `Updated metadata (${ownershipDetails.writers?.length || 0} writers). No claimer ownership data found in YouTube CMS.`;
+        : `Metadata refreshed. YouTube CMS returned no ownership data — existing rights preserved.`;
       
       res.json({
         success: true,
