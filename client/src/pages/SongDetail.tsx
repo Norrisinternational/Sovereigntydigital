@@ -200,6 +200,17 @@ export default function SongDetail() {
     staleTime: 5 * 60 * 1000,
   });
 
+  const { data: globalOwnership, isLoading: globalOwnershipLoading } = useQuery({
+    queryKey: ['/api/compositions', songId, 'youtube-global-ownership'],
+    queryFn: async () => {
+      const res = await fetch(`/api/compositions/${songId}/youtube-global-ownership`);
+      if (!res.ok) throw new Error('Failed to fetch');
+      return res.json();
+    },
+    enabled: !!songId && !!ytAssetId,
+    staleTime: 5 * 60 * 1000,
+  });
+
   if (compositionLoading || claimersLoading) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -379,10 +390,11 @@ export default function SongDetail() {
       </div>
 
       <Tabs defaultValue="mechanicals" className="w-full" data-testid="tabs-rights">
-        <TabsList className="grid w-full grid-cols-3">
+        <TabsList className="grid w-full grid-cols-4">
           <TabsTrigger value="mechanicals" data-testid="tab-mechanicals">Mechanicals</TabsTrigger>
           <TabsTrigger value="performance" data-testid="tab-performance">Performance</TabsTrigger>
           <TabsTrigger value="sync" data-testid="tab-sync">Sync</TabsTrigger>
+          <TabsTrigger value="all-rights" data-testid="tab-all-rights">All Rights Holders</TabsTrigger>
         </TabsList>
 
         <TabsContent value="mechanicals" className="mt-4 space-y-4">
@@ -645,6 +657,121 @@ export default function SongDetail() {
                     <p className="text-xs text-muted-foreground mt-2">
                       Connect to YouTube in Settings to view sync ownership by territory
                     </p>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="all-rights" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Globe className="w-5 h-5" />
+                All Rights Holders — YouTube CMS Global View
+              </CardTitle>
+              <CardDescription>
+                All claimants across mechanical, performance, and sync rights including competing claims
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {globalOwnershipLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin mr-2" />
+                  <span className="text-muted-foreground">Fetching global ownership data...</span>
+                </div>
+              ) : !globalOwnership?.found ? (
+                <div className="py-8 text-center">
+                  <Music className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
+                  <p className="text-muted-foreground">
+                    {globalOwnership?.message || 'No global ownership data available'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {globalOwnership.hasConflicts && (
+                    <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950 p-3 rounded-md">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span className="text-sm font-medium">Ownership conflicts detected on this asset</span>
+                    </div>
+                  )}
+
+                  {globalOwnership.claimants?.length > 0 && (
+                    <div>
+                      <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                        <Building2 className="w-4 h-4" />
+                        All Claimants
+                      </h4>
+                      <div className="border rounded-md overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead className="bg-muted/50">
+                            <tr>
+                              <th className="text-left p-2 font-medium">Rights Holder</th>
+                              <th className="text-center p-2 font-medium">Mechanical</th>
+                              <th className="text-center p-2 font-medium">Performance</th>
+                              <th className="text-center p-2 font-medium">Sync</th>
+                              <th className="text-left p-2 font-medium">Territories</th>
+                              <th className="text-center p-2 font-medium">Source</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {globalOwnership.claimants.map((c: any, idx: number) => {
+                              const isSD = c.name?.toLowerCase().includes('sovereignty');
+                              return (
+                                <tr
+                                  key={idx}
+                                  className={`border-t ${isSD ? 'bg-green-50 dark:bg-green-950/40' : ''}`}
+                                  data-testid={`row-global-claimant-${idx}`}
+                                >
+                                  <td className="p-2 font-medium">
+                                    <span className="flex items-center gap-2">
+                                      {isSD && <CheckCircle2 className="w-3 h-3 text-green-600 dark:text-green-400 shrink-0" />}
+                                      {c.name}
+                                    </span>
+                                  </td>
+                                  <td className="p-2 text-center font-mono">
+                                    {c.mechanical !== undefined ? `${c.mechanical}%` : <span className="text-muted-foreground">—</span>}
+                                  </td>
+                                  <td className="p-2 text-center font-mono">
+                                    {c.performance !== undefined ? `${c.performance}%` : <span className="text-muted-foreground">—</span>}
+                                  </td>
+                                  <td className="p-2 text-center font-mono">
+                                    {c.synchronization !== undefined ? `${c.synchronization}%` : <span className="text-muted-foreground">—</span>}
+                                  </td>
+                                  <td className="p-2 text-xs text-muted-foreground max-w-[200px]">
+                                    {c.territories.length > 5
+                                      ? `${c.territories.slice(0, 5).join(', ')} +${c.territories.length - 5} more`
+                                      : c.territories.join(', ') || '—'}
+                                  </td>
+                                  <td className="p-2 text-center">
+                                    <Badge
+                                      variant={c.source === 'conflict' ? 'destructive' : c.source === 'both' ? 'outline' : 'secondary'}
+                                      className="text-xs"
+                                    >
+                                      {c.source === 'conflict' ? 'Conflict' : c.source === 'both' ? 'Both' : 'Effective'}
+                                    </Badge>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {globalOwnership.societies?.length > 0 && (
+                    <div>
+                      <h4 className="text-sm font-semibold mb-2">Registered Societies</h4>
+                      <div className="flex flex-wrap gap-2">
+                        {globalOwnership.societies.map((s: any, idx: number) => (
+                          <Badge key={idx} variant="outline" className="text-xs">
+                            {typeof s === 'string' ? s : s.name || JSON.stringify(s)}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

@@ -1,0 +1,255 @@
+Perfect — everything needed is already in place. Here's the full implementation:
+
+Backend — new function in server/youtube.ts
+Add this after searchCMSAssets:
+typescriptexport async function getGlobalAssetOwnership(assetId: string): Promise<any> {
+  try {
+    const contentOwner = await getContentOwner();
+    if (!contentOwner) return null;
+    const accessToken = await getYouTubePartnerAccessToken();
+
+    // Fetch asset with ALL ownership data + conflict claims
+    const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+    url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+    url.searchParams.append('id', assetId);
+    url.searchParams.append('fetchMetadata', 'effective');
+    url.searchParams.append('fetchOwnership', 'effective');
+    url.searchParams.append('fetchOwnershipConflicts', 'true'); // key addition
+
+    const response = await fetch(url.toString(), {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' },
+    });
+
+    if (!response.ok) {
+      console.log('Global asset fetch failed:', response.status);
+      return null;
+    }
+
+    const data = await response.json();
+    const asset = data.items?.[0];
+    if (!asset) return null;
+
+    // Build unified claimant map: merge effective ownership + conflict entries
+    const claimantMap = new Map<string, {
+      name: string;
+      mechanical?: number;
+      performance?: number;
+      synchronization?: number;
+      territories: Set<string>;
+      source: 'effective' | 'conflict' | 'both';
+    }>();
+
+    const processOwnershipEntries = (entries: any[], rightType: string, source: 'effective' | 'conflict') => {
+      const arr = Array.isArray(entries) ? entries : entries ? [entries] : [];
+      for (const entry of arr) {
+        const name = entry.owner || 'Unknown';
+        const ratio = entry.ratio || 0;
+        const territories: string[] = entry.territories || [];
+
+        if (!claimantMap.has(name)) {
+          claimantMap.set(name, {
+            name,
+            territories: new Set(),
+            source,
+          });
+        }
+        const claimant = claimantMap.get(name)!;
+        (claimant as any)[rightType] = ratio;
+        territories.forEach(t => claimant.territories.add(t));
+        if (claimant.source !== source) claimant.source = 'both';
+      }
+    };
+
+    // Process effective ownership (SD's view)
+    if (asset.ownership) {
+      if (asset.ownership.mechanical)     processOwnershipEntries(asset.ownership.mechanical, 'mechanical', 'effective');
+      if (asset.ownership.performance)    processOwnershipEntries(asset.ownership.performance, 'performance', 'effective');
+      if (asset.ownership.synchronization) processOwnershipEntries(asset.ownership.synchronization, 'synchronization', 'effective');
+      if (asset.ownership.general)        processOwnershipEntries(asset.ownership.general, 'general', 'effective');
+    }
+
+    // Process conflict ownership (other claimants)
+    if (asset.ownershipConflicts) {
+      if (asset.ownershipConflicts.mechanical)     processOwnershipEntries(asset.ownershipConflicts.mechanical, 'mechanical', 'conflict');
+      if (asset.ownershipConflicts.performance)    processOwnershipEntries(asset.ownershipConflicts.performance, 'performance', 'conflict');
+      if (asset.ownershipConflicts.synchronization) processOwnershipEntries(asset.ownershipConflicts.synchronization, 'synchronization', 'conflict');
+      if (asset.ownershipConflicts.general)        processOwnershipEntries(asset.ownershipConflicts.general, 'general', 'conflict');
+    }
+
+    const claimants = Array.from(claimantMap.values()).map(c => ({
+      ...c,
+      territories: Array.from(c.territories).sort(),
+    }));
+
+    // Pull societies from metadata if present
+    const societies = asset.metadata?.music?.societies || 
+                      asset.metadata?.societies || 
+                      [];
+
+    return {
+      assetId,
+      title: asset.metadata?.music?.title || asset.metadata?.title,
+      type: asset.type,
+      iswc: asset.metadata?.music?.iswc,
+      hasConflicts: !!asset.ownershipConflicts,
+      claimants,
+      societies,
+      rawOwnership: asset.ownership,
+      rawConflicts: asset.ownershipConflicts,
+    };
+  } catch (error: any) {
+    console.error('Global asset ownership error:', error.message);
+    return null;
+  }
+}
+
+Backend — new route in routes.ts
+typescriptapp.get('/api/compositions/:id/youtube-global-ownership', async (req, res) => {
+  try {
+    const composition = await storage.getComposition(parseInt(req.params.id));
+    if (!composition) return res.status(404).json({ error: 'Composition not found' });
+
+    const assetId = composition.youtubeAssetId;
+    if (!assetId || assetId.startsWith('AA') || assetId.length > 20) {
+      return res.json({ found: false, message: 'No valid CMS asset ID for this composition' });
+    }
+
+    const result = await getGlobalAssetOwnership(assetId);
+    if (!result) return res.json({ found: false, message: 'Could not fetch asset data from YouTube CMS' });
+
+    res.json({ found: true, ...result });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+Frontend — new card in SongDetail.tsx
+Add this as a new card inside the existing YouTube ownership tab, below the current TerritoryOwnershipTable. First add the query near your other useQuery calls:
+typescriptconst { data: globalOwnership, isLoading: globalOwnershipLoading } = useQuery({
+  queryKey: ['youtube-global-ownership', composition.id],
+  queryFn: async () => {
+    const res = await fetch(`/api/compositions/${composition.id}/youtube-global-ownership`);
+    if (!res.ok) throw new Error('Failed to fetch');
+    return res.json();
+  },
+});
+Then the card — add it to whichever tab makes most sense (performance or a new "All Rights Holders" tab):
+tsx<Card>
+  <CardHeader>
+    <CardTitle className="flex items-center gap-2">
+      <Globe className="w-5 h-5" />
+      All Rights Holders — YouTube CMS Global View
+    </CardTitle>
+    <CardDescription>
+      All claimants across mechanical, performance, and sync rights including competing claims
+    </CardDescription>
+  </CardHeader>
+  <CardContent>
+    {globalOwnershipLoading ? (
+      <div className="flex items-center justify-center py-8">
+        <Loader2 className="w-6 h-6 animate-spin mr-2" />
+        <span className="text-muted-foreground">Fetching global ownership data...</span>
+      </div>
+    ) : !globalOwnership?.found ? (
+      <div className="py-4 text-center text-muted-foreground">
+        {globalOwnership?.message || 'No global ownership data available'}
+      </div>
+    ) : (
+      <div className="space-y-6">
+
+        {/* Conflict banner */}
+        {globalOwnership.hasConflicts && (
+          <div className="flex items-center gap-2 text-amber-500 bg-amber-50 dark:bg-amber-950 p-3 rounded-md">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span className="text-sm font-medium">Ownership conflicts detected on this asset</span>
+          </div>
+        )}
+
+        {/* All claimants table */}
+        {globalOwnership.claimants?.length > 0 && (
+          <div>
+            <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+              <Building2 className="w-4 h-4" />
+              All Claimants
+            </h4>
+            <div className="border rounded-md overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="text-left p-2 font-medium">Rights Holder</th>
+                    <th className="text-center p-2 font-medium">Mechanical</th>
+                    <th className="text-center p-2 font-medium">Performance</th>
+                    <th className="text-center p-2 font-medium">Sync</th>
+                    <th className="text-left p-2 font-medium">Territories</th>
+                    <th className="text-center p-2 font-medium">Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {globalOwnership.claimants.map((c: any, idx: number) => {
+                    const isSD = c.name?.toLowerCase().includes('sovereignty');
+                    return (
+                      <tr key={idx} className={`border-t ${isSD ? 'bg-green-50 dark:bg-green-950' : ''}`}>
+                        <td className="p-2 font-medium flex items-center gap-2">
+                          {isSD && <CheckCircle2 className="w-3 h-3 text-ownership-complete" />}
+                          {c.name}
+                        </td>
+                        <td className="p-2 text-center font-mono">
+                          {c.mechanical !== undefined ? `${c.mechanical}%` : <span className="text-muted-foreground">—</span>}
+                        </td>
+                        <td className="p-2 text-center font-mono">
+                          {c.performance !== undefined ? `${c.performance}%` : <span className="text-muted-foreground">—</span>}
+                        </td>
+                        <td className="p-2 text-center font-mono">
+                          {c.synchronization !== undefined ? `${c.synchronization}%` : <span className="text-muted-foreground">—</span>}
+                        </td>
+                        <td className="p-2 text-xs text-muted-foreground max-w-[200px]">
+                          {c.territories.length > 5
+                            ? `${c.territories.slice(0, 5).join(', ')} +${c.territories.length - 5} more`
+                            : c.territories.join(', ')}
+                        </td>
+                        <td className="p-2 text-center">
+                          <Badge
+                            variant={c.source === 'conflict' ? 'destructive' : c.source === 'both' ? 'outline' : 'secondary'}
+                            className="text-xs"
+                          >
+                            {c.source === 'conflict' ? 'Conflict' : c.source === 'both' ? 'Both' : 'Effective'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Societies */}
+        {globalOwnership.societies?.length > 0 && (
+          <div>
+            <h4 className="text-sm font-semibold mb-2">Registered Societies</h4>
+            <div className="flex flex-wrap gap-2">
+              {globalOwnership.societies.map((s: any, idx: number) => (
+                <Badge key={idx} variant="outline" className="text-xs">
+                  {typeof s === 'string' ? s : s.name || JSON.stringify(s)}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
+      </div>
+    )}
+  </CardContent>
+</Card>
+
+What this gives you
+
+Effective ownership — SD's registered claims (what was already showing)
+Conflict ownership — competing claimants YouTube has flagged on the same asset
+Source column — tells you if each row is from effective claims, conflict claims, or both
+Conflict banner — orange warning when YouTube has detected ownership disputes
+Societies — pulled from asset metadata if YouTube has them on record
+SD highlighting — green row for Sovereignty Digital entries so you can spot your position instantly
+
+One caveat: YouTube's ownershipConflicts field only populates when YouTube has actually detected a conflict between two competing CMS claims. If a third-party publisher has claimed the same asset but YouTube hasn't flagged it as a conflict yet, it won't appear here. The fetchOwnership=effective result is always YouTube's resolved view — there's no YouTube API endpoint that returns every publisher's independent claim on an asset unless a dispute is logged.

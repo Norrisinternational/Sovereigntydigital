@@ -1159,3 +1159,93 @@ export async function getAssetOwnershipDetails(assetId: string): Promise<Detaile
     return null;
   }
 }
+
+export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
+  try {
+    const contentOwner = await getContentOwner();
+    if (!contentOwner) return null;
+    const accessToken = await getYouTubePartnerAccessToken();
+
+    const url = new URL('https://www.googleapis.com/youtube/partner/v1/assets');
+    url.searchParams.append('onBehalfOfContentOwner', contentOwner.id);
+    url.searchParams.append('id', assetId);
+    url.searchParams.append('fetchMetadata', 'effective');
+    url.searchParams.append('fetchOwnership', 'effective');
+    url.searchParams.append('fetchOwnershipConflicts', 'true');
+
+    const response = await fetch(url.toString(), {
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' },
+    });
+
+    if (!response.ok) {
+      console.log('Global asset fetch failed:', response.status);
+      return null;
+    }
+
+    const data = await response.json();
+    const asset = data.items?.[0];
+    if (!asset) return null;
+
+    const claimantMap = new Map<string, {
+      name: string;
+      mechanical?: number;
+      performance?: number;
+      synchronization?: number;
+      territories: Set<string>;
+      source: 'effective' | 'conflict' | 'both';
+    }>();
+
+    const processOwnershipEntries = (entries: any[], rightType: string, source: 'effective' | 'conflict') => {
+      const arr = Array.isArray(entries) ? entries : entries ? [entries] : [];
+      for (const entry of arr) {
+        const name = entry.owner || 'Unknown';
+        const ratio = entry.ratio || 0;
+        const territories: string[] = entry.territories || [];
+
+        if (!claimantMap.has(name)) {
+          claimantMap.set(name, { name, territories: new Set(), source });
+        }
+        const claimant = claimantMap.get(name)!;
+        (claimant as any)[rightType] = ratio;
+        territories.forEach(t => claimant.territories.add(t));
+        if (claimant.source !== source) claimant.source = 'both';
+      }
+    };
+
+    if (asset.ownership) {
+      if (asset.ownership.mechanical)      processOwnershipEntries(asset.ownership.mechanical, 'mechanical', 'effective');
+      if (asset.ownership.performance)     processOwnershipEntries(asset.ownership.performance, 'performance', 'effective');
+      if (asset.ownership.synchronization) processOwnershipEntries(asset.ownership.synchronization, 'synchronization', 'effective');
+      if (asset.ownership.general)         processOwnershipEntries(asset.ownership.general, 'general', 'effective');
+    }
+
+    if (asset.ownershipConflicts) {
+      if (asset.ownershipConflicts.mechanical)      processOwnershipEntries(asset.ownershipConflicts.mechanical, 'mechanical', 'conflict');
+      if (asset.ownershipConflicts.performance)     processOwnershipEntries(asset.ownershipConflicts.performance, 'performance', 'conflict');
+      if (asset.ownershipConflicts.synchronization) processOwnershipEntries(asset.ownershipConflicts.synchronization, 'synchronization', 'conflict');
+      if (asset.ownershipConflicts.general)         processOwnershipEntries(asset.ownershipConflicts.general, 'general', 'conflict');
+    }
+
+    const claimants = Array.from(claimantMap.values()).map(c => ({
+      ...c,
+      territories: Array.from(c.territories).sort(),
+    }));
+
+    const societies = asset.metadata?.music?.societies || asset.metadata?.societies || [];
+
+    return {
+      assetId,
+      title: asset.metadata?.music?.title || asset.metadata?.title,
+      type: asset.type,
+      iswc: asset.metadata?.music?.iswc,
+      hasConflicts: !!asset.ownershipConflicts,
+      claimants,
+      societies,
+      rawOwnership: asset.ownership,
+      rawConflicts: asset.ownershipConflicts,
+    };
+  } catch (error: any) {
+    console.error('Global asset ownership error:', error.message);
+    return null;
+  }
+}

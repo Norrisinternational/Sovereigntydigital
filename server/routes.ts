@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema, type Claimer } from "@shared/schema";
-import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, fetchAssetDetailsByIds, type CMSAsset, type CMSSearchResult } from "./youtube";
+import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, getGlobalAssetOwnership, resolveContentOwnerNames, fetchAssetDetailsByIds, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
 import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers, getMLCAccessToken, getMultipleMLCWorks } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
@@ -1467,6 +1467,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Error fetching YouTube ownership:', error.message);
       res.status(500).json({ error: 'Failed to fetch ownership data' });
+    }
+  });
+
+  app.get("/api/compositions/:id/youtube-global-ownership", async (req, res) => {
+    try {
+      const composition = await storage.getComposition(req.params.id);
+      if (!composition) return res.status(404).json({ error: 'Composition not found' });
+
+      const assetId = composition.ytAssetId;
+      if (!assetId) {
+        return res.json({ found: false, message: 'No YouTube Asset ID linked to this composition' });
+      }
+
+      const result = await getGlobalAssetOwnership(assetId);
+      if (!result) return res.json({ found: false, message: 'Could not fetch asset data from YouTube CMS' });
+
+      res.json({ found: true, ...result });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
     }
   });
 
