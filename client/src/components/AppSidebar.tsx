@@ -9,7 +9,7 @@ import {
   SidebarMenuItem,
   SidebarHeader,
 } from "@/components/ui/sidebar";
-import { LayoutDashboard, Music2, AlertTriangle, Globe, Settings, Database, Search, FileSearch } from "lucide-react";
+import { LayoutDashboard, Music2, AlertTriangle, Globe, Settings, Database, Search, FileSearch, LibraryBig } from "lucide-react";
 import { Link, useLocation } from "wouter";
 
 const menuItems = [
@@ -27,6 +27,11 @@ const menuItems = [
     title: "CMS Search",
     url: "/search",
     icon: Search,
+  },
+  {
+    title: "MLC Search",
+    url: "/mlc-search",
+    icon: LibraryBig,
   },
   {
     title: "Integrations",

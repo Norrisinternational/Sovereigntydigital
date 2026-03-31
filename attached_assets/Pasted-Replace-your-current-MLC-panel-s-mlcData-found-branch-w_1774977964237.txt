@@ -1,0 +1,394 @@
+Replace your current MLC panel's mlcData?.found branch with this. It handles all three states cleanly:
+tsx) : mlcData?.found ? (
+  <div className="space-y-6">
+    {/* State 1: Found + SD is registered publisher */}
+    {mlcData.registeredWithSD ? (
+      <div className="flex items-center gap-2 text-ownership-complete">
+        <CheckCircle2 className="w-5 h-5" />
+        <span className="font-medium">Work found in MLC — Sovereignty Digital is a registered publisher</span>
+      </div>
+    ) : (
+      /* State 2: Found + SD is NOT registered */
+      <div className="flex items-center gap-2 text-amber-500">
+        <AlertCircle className="w-5 h-5" />
+        <span className="font-medium">Work found in MLC — Sovereignty Digital is not listed as a publisher</span>
+      </div>
+    )}
+
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <div className="text-sm text-muted-foreground">MLC Song Code</div>
+        <div className="font-mono text-sm">{mlcData.mlcSongCode || 'N/A'}</div>
+      </div>
+      <div>
+        <div className="text-sm text-muted-foreground">ISWC</div>
+        <div className="font-mono text-sm">{mlcData.iswc || 'N/A'}</div>
+      </div>
+      <div>
+        <div className="text-sm text-muted-foreground">MLC Title</div>
+        <div className="font-medium">{mlcData.title || 'N/A'}</div>
+      </div>
+      {mlcData.artists && (
+        <div>
+          <div className="text-sm text-muted-foreground">Artists</div>
+          <div className="text-sm">{mlcData.artists}</div>
+        </div>
+      )}
+    </div>
+
+    {/* Always show full publisher list if available */}
+    {mlcData.publishers && mlcData.publishers.length > 0 && (
+      <div>
+        <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+          <Building2 className="w-4 h-4" />
+          All Publishers on Record (MLC)
+        </h4>
+        <div className="border rounded-md">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50">
+              <tr>
+                <th className="text-left p-2 font-medium">Publisher</th>
+                <th className="text-right p-2 font-medium">Share %</th>
+                <th className="text-right p-2 font-medium">SD?</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mlcData.publishers.map((pub, idx) => {
+                const isSD = pub.name?.toLowerCase().includes('sovereignty');
+                return (
+                  <tr key={idx} className={`border-t ${isSD ? 'bg-green-50 dark:bg-green-950' : ''}`}>
+                    <td className="p-2 flex items-center gap-2">
+                      {isSD && <CheckCircle2 className="w-3 h-3 text-ownership-complete" />}
+                      {pub.name}
+                    </td>
+                    <td className="p-2 text-right font-mono">
+                      {pub.share !== undefined ? `${pub.share}%` : 'N/A'}
+                    </td>
+                    <td className="p-2 text-right">
+                      {isSD ? <Badge variant="default" className="text-xs">SD</Badge> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )}
+
+    {mlcData.writers && mlcData.writers.length > 0 && (
+      <div>
+        <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+          <User className="w-4 h-4" />
+          Writers (from MLC)
+        </h4>
+        <div className="flex flex-wrap gap-2">
+          {mlcData.writers.map((writer, idx) => (
+            <Badge key={idx} variant="secondary">{writer}</Badge>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>
+) : (
+  <div className="py-4 text-center">
+    <AlertCircle className="w-8 h-8 mx-auto mb-2 text-muted-foreground" />
+    <p className="text-muted-foreground">
+      {mlcData?.message || 'No matching work found in MLC database'}
+    </p>
+  </div>
+)}
+Also update your MLCData interface at line 15 to include the new field:
+typescriptinterface MLCData {
+  found: boolean;
+  registeredWithSD?: boolean;  // add this
+  mlcSongCode?: string;
+  iswc?: string;
+  title?: string;
+  artists?: string;
+  publishers?: { name: string; share?: number }[];
+  writers?: string[];
+  message?: string;
+}
+
+Phase 2 — Global MLC Search page
+Backend — add to routes.ts:
+typescriptapp.get('/api/mlc/search', async (req, res) => {
+  try {
+    const { q, writer } = req.query as { q?: string; writer?: string };
+    if (!q?.trim()) return res.status(400).json({ error: 'Query required' });
+
+    const writers = writer ? [writer] : undefined;
+    const results = await searchMLCByTitle(q.trim(), writers);
+
+    if (!results || results.length === 0) {
+      return res.json({ totalResults: 0, works: [] });
+    }
+
+    // Fetch full details for first 20 results
+    const codes = results.slice(0, 20).map(r => r.mlcSongCode).filter(Boolean) as string[];
+    const works = await getMultipleMLCWorks(codes);
+
+    res.json({
+      totalResults: results.length,
+      showing: works.length,
+      works: works.map(w => ({
+        mlcSongCode: w.mlcSongCode,
+        title: w.primaryTitle,
+        iswc: w.iswc,
+        artists: w.artists,
+        writers: formatMLCWriters(w.writers),
+        publishers: formatMLCPublishers(w.publishers),
+      }))
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+Frontend — new file client/src/pages/MLCSearch.tsx:
+tsximport { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Search, Building2, Music, Loader2, AlertCircle } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+
+export default function MLCSearch() {
+  const [query, setQuery] = useState('');
+  const [submitted, setSubmitted] = useState('');
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['mlc-search', submitted],
+    queryFn: async () => {
+      if (!submitted) return null;
+      const res = await fetch(`/api/mlc/search?q=${encodeURIComponent(submitted)}`);
+      if (!res.ok) throw new Error('Search failed');
+      return res.json();
+    },
+    enabled: !!submitted,
+  });
+
+  return (
+    <div className="p-6 max-w-5xl mx-auto space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Global MLC Search</h1>
+        <p className="text-muted-foreground mt-1">
+          Search the full MLC repertoire — not limited to Sovereignty Digital's catalog
+        </p>
+      </div>
+
+      <div className="flex gap-2">
+        <Input
+          placeholder="Search by title..."
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && setSubmitted(query)}
+          className="max-w-md"
+        />
+        <Button onClick={() => setSubmitted(query)} disabled={!query.trim()}>
+          <Search className="w-4 h-4 mr-2" />
+          Search
+        </Button>
+      </div>
+
+      {isLoading && (
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          Searching MLC database...
+        </div>
+      )}
+
+      {isError && (
+        <div className="flex items-center gap-2 text-destructive">
+          <AlertCircle className="w-4 h-4" />
+          Search failed. Check MLC connection.
+        </div>
+      )}
+
+      {data && (
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            {data.totalResults.toLocaleString()} total results — showing first {data.showing}
+          </p>
+          {data.works.map((work: any, idx: number) => (
+            <Card key={idx}>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Music className="w-4 h-4" />
+                  {work.title}
+                  {work.mlcSongCode && (
+                    <span className="font-mono text-xs text-muted-foreground ml-auto">
+                      {work.mlcSongCode}
+                    </span>
+                  )}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-4">
+                  {work.iswc && (
+                    <div>
+                      <span className="text-muted-foreground">ISWC: </span>
+                      <span className="font-mono">{work.iswc}</span>
+                    </div>
+                  )}
+                  {work.artists && (
+                    <div>
+                      <span className="text-muted-foreground">Artists: </span>
+                      {work.artists}
+                    </div>
+                  )}
+                </div>
+                {work.writers?.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {work.writers.map((w: string, i: number) => (
+                      <Badge key={i} variant="secondary" className="text-xs">{w}</Badge>
+                    ))}
+                  </div>
+                )}
+                {work.publishers?.length > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Building2 className="w-3 h-3 text-muted-foreground" />
+                    {work.publishers.map((p: any, i: number) => {
+                      const isSD = p.name?.toLowerCase().includes('sovereignty');
+                      return (
+                        <Badge key={i} variant={isSD ? 'default' : 'outline'} className="text-xs">
+                          {p.name}{p.share !== undefined ? ` ${p.share}%` : ''}
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+Wire it into your router (in App.tsx or wherever Wouter routes are defined):
+tsximport MLCSearch from '@/pages/MLCSearch';
+// ...
+<Route path="/mlc-search" component={MLCSearch} />
+And add a nav link in your sidebar.
+
+Phase 3 — Bulk MLC Report (Settings → Data Quality)
+Backend — add to routes.ts:
+typescriptapp.post('/api/mlc/bulk-check', async (req, res) => {
+  try {
+    const compositions = await storage.getCompositions();
+    const results = [];
+
+    for (let i = 0; i < compositions.length; i++) {
+      const comp = compositions[i];
+      try {
+        const matches = await searchMLCByTitle(comp.title);
+        if (!matches || matches.length === 0) {
+          results.push({ id: comp.id, title: comp.title, status: 'not_found' });
+        } else {
+          const codes = matches.slice(0, 5).map(m => m.mlcSongCode).filter(Boolean) as string[];
+          const works = await getMultipleMLCWorks(codes);
+          const sdWork = works.find(w =>
+            w.publishers?.some(p => p.publisherName?.toLowerCase().includes('sovereignty'))
+          );
+          results.push({
+            id: comp.id,
+            title: comp.title,
+            status: sdWork ? 'sd_registered' : 'in_mlc_not_sd',
+            mlcSongCode: sdWork?.mlcSongCode || matches[0]?.mlcSongCode,
+            totalResults: matches.length,
+          });
+        }
+      } catch {
+        results.push({ id: comp.id, title: comp.title, status: 'error' });
+      }
+
+      // Rate limit: pause every 10
+      if (i > 0 && i % 10 === 0) await new Promise(r => setTimeout(r, 1000));
+    }
+
+    const summary = {
+      total: results.length,
+      sdRegistered: results.filter(r => r.status === 'sd_registered').length,
+      inMlcNotSD: results.filter(r => r.status === 'in_mlc_not_sd').length,
+      notFound: results.filter(r => r.status === 'not_found').length,
+      errors: results.filter(r => r.status === 'error').length,
+    };
+
+    res.json({ summary, results });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+For the frontend, add a MLC Bulk Check card in Settings.tsx alongside the existing Data Quality tools:
+tsx// State
+const [mlcBulkLoading, setMlcBulkLoading] = useState(false);
+const [mlcBulkResults, setMlcBulkResults] = useState<any>(null);
+
+// Handler
+const runMlcBulkCheck = async () => {
+  setMlcBulkLoading(true);
+  try {
+    const res = await fetch('/api/mlc/bulk-check', { method: 'POST' });
+    const data = await res.json();
+    setMlcBulkResults(data);
+  } finally {
+    setMlcBulkLoading(false);
+  }
+};
+
+// CSV export helper
+const exportMlcCsv = () => {
+  if (!mlcBulkResults) return;
+  const rows = [
+    ['Title', 'Status', 'MLC Song Code', 'Total MLC Results'],
+    ...mlcBulkResults.results.map((r: any) => [
+      r.title, r.status, r.mlcSongCode || '', r.totalResults || 0
+    ])
+  ];
+  const csv = rows.map(r => r.map(String).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url;
+  a.download = `mlc-bulk-check-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+};
+
+// JSX card
+<Card>
+  <CardHeader>
+    <CardTitle>MLC Bulk Registration Check</CardTitle>
+    <CardDescription>
+      Check all 658 compositions against the full MLC database. Takes ~5 minutes.
+    </CardDescription>
+  </CardHeader>
+  <CardContent className="space-y-4">
+    <Button onClick={runMlcBulkCheck} disabled={mlcBulkLoading}>
+      {mlcBulkLoading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Running...</> : 'Run Bulk Check'}
+    </Button>
+
+    {mlcBulkResults && (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[
+            { label: 'SD Registered', value: mlcBulkResults.summary.sdRegistered, color: 'text-ownership-complete' },
+            { label: 'In MLC, Not SD', value: mlcBulkResults.summary.inMlcNotSD, color: 'text-amber-500' },
+            { label: 'Not in MLC', value: mlcBulkResults.summary.notFound, color: 'text-muted-foreground' },
+            { label: 'Errors', value: mlcBulkResults.summary.errors, color: 'text-destructive' },
+          ].map(s => (
+            <div key={s.label} className="border rounded-md p-3 text-center">
+              <div className={`text-2xl font-bold ${s.color}`}>{s.value}</div>
+              <div className="text-xs text-muted-foreground mt-1">{s.label}</div>
+            </div>
+          ))}
+        </div>
+        <Button variant="outline" size="sm" onClick={exportMlcCsv}>
+          Export CSV
+        </Button>
+      </div>
+    )}
+  </CardContent>
+</Card>
+
+That's the full build for all three phases. Implement Phase 1 first since it's purely a frontend change with no new API calls — you can verify it immediately. Then Phase 2 (global search page), then Phase 3 (bulk check, which will take ~5 min to run against all 658 compositions so test it on a small subset first).

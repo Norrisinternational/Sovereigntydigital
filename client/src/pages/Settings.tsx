@@ -23,7 +23,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2, Copy, Wrench, RefreshCw, Tag, Users } from "lucide-react";
+import { FileText, Plus, Trash2, ExternalLink, Settings as SettingsIcon, Bell, Upload, Webhook, CheckCircle2, XCircle, Loader2, Key, Wallet, Link2, Copy, Wrench, RefreshCw, Tag, Users, LibraryBig, AlertTriangle } from "lucide-react";
 import { SiCoinbase } from "react-icons/si";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -49,6 +49,8 @@ export default function Settings() {
   const [showImportToken, setShowImportToken] = useState(false);
   const [showExportToken, setShowExportToken] = useState(false);
   const [exportedToken, setExportedToken] = useState("");
+  const [mlcBulkLoading, setMlcBulkLoading] = useState(false);
+  const [mlcBulkResults, setMlcBulkResults] = useState<any>(null);
 
   const { data: contracts = [], isLoading: contractsLoading } = useQuery<Contract[]>({
     queryKey: ['/api/contracts'],
@@ -374,6 +376,34 @@ export default function Settings() {
       setWebhookUrl(webhookSettings.webhookUrl);
     }
   }, [webhookSettings?.webhookUrl]);
+
+  const runMlcBulkCheck = async () => {
+    setMlcBulkLoading(true);
+    try {
+      const res = await fetch('/api/mlc/bulk-check', { method: 'POST' });
+      const data = await res.json();
+      setMlcBulkResults(data);
+    } finally {
+      setMlcBulkLoading(false);
+    }
+  };
+
+  const exportMlcCsv = () => {
+    if (!mlcBulkResults) return;
+    const rows = [
+      ['Title', 'Status', 'MLC Song Code', 'Total MLC Results'],
+      ...mlcBulkResults.results.map((r: any) => [
+        r.title, r.status, r.mlcSongCode || '', r.totalResults || 0
+      ])
+    ];
+    const csv = rows.map((r: any[]) => r.map(String).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mlc-bulk-check-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
 
   const handleAddContract = () => {
     if (!contractForm.fileName || !contractForm.fileUrl) {
@@ -1102,6 +1132,59 @@ export default function Settings() {
                   </Button>
                 </div>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <LibraryBig className="w-5 h-5" />
+                MLC Bulk Registration Check
+              </CardTitle>
+              <CardDescription>
+                Check all compositions against the full MLC database to see which are registered under Sovereignty Digital and which are not.
+                Takes several minutes depending on catalog size.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Button
+                onClick={runMlcBulkCheck}
+                disabled={mlcBulkLoading}
+                data-testid="button-mlc-bulk-check"
+              >
+                {mlcBulkLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Running...
+                  </>
+                ) : (
+                  <>
+                    <LibraryBig className="w-4 h-4 mr-2" />
+                    Run Bulk Check
+                  </>
+                )}
+              </Button>
+
+              {mlcBulkResults && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {[
+                      { label: 'SD Registered', value: mlcBulkResults.summary.sdRegistered, color: 'text-ownership-complete' },
+                      { label: 'In MLC, Not SD', value: mlcBulkResults.summary.inMlcNotSD, color: 'text-amber-500' },
+                      { label: 'Not in MLC', value: mlcBulkResults.summary.notFound, color: 'text-muted-foreground' },
+                      { label: 'Errors', value: mlcBulkResults.summary.errors, color: 'text-destructive' },
+                    ].map(s => (
+                      <div key={s.label} className="border rounded-md p-3 text-center">
+                        <div className={`text-2xl font-bold ${s.color}`}>{s.value}</div>
+                        <div className="text-xs text-muted-foreground mt-1">{s.label}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <Button variant="outline" size="sm" onClick={exportMlcCsv} data-testid="button-mlc-export-csv">
+                    Export CSV
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

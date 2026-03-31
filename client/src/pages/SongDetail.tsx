@@ -14,6 +14,7 @@ import type { Composition, Claimer } from "@shared/schema";
 
 interface MLCData {
   found: boolean;
+  registeredWithSD?: boolean;
   mlcSongCode?: string;
   title?: string;
   iswc?: string;
@@ -408,10 +409,17 @@ export default function SongDetail() {
                 </div>
               ) : mlcData?.found ? (
                 <div className="space-y-6">
-                  <div className="flex items-center gap-2 text-ownership-complete">
-                    <CheckCircle2 className="w-5 h-5" />
-                    <span className="font-medium">Work found in MLC database</span>
-                  </div>
+                  {mlcData.registeredWithSD ? (
+                    <div className="flex items-center gap-2 text-ownership-complete">
+                      <CheckCircle2 className="w-5 h-5" />
+                      <span className="font-medium">Work found in MLC — Sovereignty Digital is a registered publisher</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-amber-500">
+                      <AlertCircle className="w-5 h-5" />
+                      <span className="font-medium">Work found in MLC — Sovereignty Digital is not listed as a publisher</span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -444,7 +452,7 @@ export default function SongDetail() {
                     <div>
                       <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
                         <Building2 className="w-4 h-4" />
-                        Publishers (Collection Shares)
+                        All Publishers on Record (MLC)
                       </h4>
                       <div className="border rounded-md">
                         <table className="w-full text-sm">
@@ -452,17 +460,29 @@ export default function SongDetail() {
                             <tr>
                               <th className="text-left p-2 font-medium">Publisher</th>
                               <th className="text-right p-2 font-medium">Share %</th>
+                              <th className="text-right p-2 font-medium">SD?</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {mlcData.publishers.map((pub, idx) => (
-                              <tr key={idx} className="border-t" data-testid={`row-publisher-${idx}`}>
-                                <td className="p-2">{pub.name}</td>
-                                <td className="p-2 text-right font-mono">
-                                  {pub.share !== undefined ? `${pub.share}%` : 'N/A'}
-                                </td>
-                              </tr>
-                            ))}
+                            {mlcData.publishers.map((pub, idx) => {
+                              const isSD = pub.name?.toLowerCase().includes('sovereignty');
+                              return (
+                                <tr key={idx} className={`border-t ${isSD ? 'bg-green-50 dark:bg-green-950' : ''}`} data-testid={`row-publisher-${idx}`}>
+                                  <td className="p-2">
+                                    <span className="flex items-center gap-2">
+                                      {isSD && <CheckCircle2 className="w-3 h-3 text-ownership-complete shrink-0" />}
+                                      {pub.name}
+                                    </span>
+                                  </td>
+                                  <td className="p-2 text-right font-mono">
+                                    {pub.share !== undefined ? `${pub.share}%` : 'N/A'}
+                                  </td>
+                                  <td className="p-2 text-right">
+                                    {isSD ? <Badge variant="default" className="text-xs">SD</Badge> : null}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>

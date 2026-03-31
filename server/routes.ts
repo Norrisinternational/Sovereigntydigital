@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema, type Claimer } from "@shared/schema";
 import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, fetchAssetDetailsByIds, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
-import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers, getMLCAccessToken } from "./mlc";
+import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers, getMLCAccessToken, getMultipleMLCWorks } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
 import { validateWebhookUrl, sendWebhook, sendSyncCompletedWebhook, sendConflictWebhook, sendInsufficientWebhook } from "./webhook";
 
@@ -1223,6 +1223,119 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (e: any) {
       res.json({ authError: e.message });
+    }
+  });
+
+  app.get("/api/mlc/search", async (req, res) => {
+    try {
+      const { q, writer } = req.query as { q?: string; writer?: string };
+      if (!q?.trim()) return res.status(400).json({ error: 'Query required' });
+
+      const idToken = await (await import('./mlc')).getMLCIdToken();
+
+      // Step 1: global title search — returns song codes + totalResults
+      const searchResp = await fetch('https://public-api.themlc.com/search/works', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({ workTitle: q.trim() }),
+      });
+
+      if (!searchResp.ok) {
+        return res.json({ totalResults: 0, showing: 0, works: [] });
+      }
+
+      const searchData = await searchResp.json() as any;
+      const allCodes: string[] = searchData.mlcSongCodes || [];
+      const totalResults: number = searchData.totalResults || 0;
+
+      if (allCodes.length === 0) {
+        return res.json({ totalResults, showing: 0, works: [] });
+      }
+
+      // Step 2: try to get full details (only works SD is publisher of come back)
+      const codes = allCodes.slice(0, 20);
+      const sdWorks = await getMultipleMLCWorks(codes);
+      const sdCodeSet = new Set(sdWorks.map((w: any) => w.mlcSongCode));
+
+      // Build result list: enriched for SD works, stub for non-SD
+      const works = codes.map((code: string) => {
+        const sdWork = sdWorks.find((w: any) => w.mlcSongCode === code);
+        if (sdWork) {
+          return {
+            mlcSongCode: code,
+            title: sdWork.primaryTitle,
+            iswc: sdWork.iswc,
+            artists: sdWork.artists,
+            writers: formatMLCWriters(sdWork.writers),
+            publishers: formatMLCPublishers(sdWork.publishers),
+            sdRegistered: true,
+          };
+        }
+        return {
+          mlcSongCode: code,
+          title: null,
+          iswc: null,
+          sdRegistered: false,
+        };
+      });
+
+      res.json({
+        totalResults,
+        showing: works.length,
+        sdRegisteredCount: sdWorks.length,
+        works,
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/mlc/bulk-check", async (req, res) => {
+    try {
+      const compositions = await storage.getCompositions();
+      const results: any[] = [];
+
+      for (let i = 0; i < compositions.length; i++) {
+        const comp = compositions[i];
+        try {
+          const matches = await searchMLCByTitle(comp.title) as any[];
+          if (!matches || matches.length === 0) {
+            results.push({ id: comp.id, title: comp.title, status: 'not_found' });
+          } else {
+            const codes = matches.slice(0, 5).map((m: any) => m.mlcSongCode).filter(Boolean) as string[];
+            const works = await getMultipleMLCWorks(codes);
+            const sdWork = works.find((w: any) =>
+              w.publishers?.some((p: any) => p.publisherName?.toLowerCase().includes('sovereignty'))
+            );
+            results.push({
+              id: comp.id,
+              title: comp.title,
+              status: sdWork ? 'sd_registered' : 'in_mlc_not_sd',
+              mlcSongCode: sdWork?.mlcSongCode || matches[0]?.mlcSongCode,
+              totalResults: matches.length,
+            });
+          }
+        } catch {
+          results.push({ id: comp.id, title: comp.title, status: 'error' });
+        }
+        if (i > 0 && i % 10 === 0) await new Promise(r => setTimeout(r, 1000));
+      }
+
+      const summary = {
+        total: results.length,
+        sdRegistered: results.filter((r: any) => r.status === 'sd_registered').length,
+        inMlcNotSD: results.filter((r: any) => r.status === 'in_mlc_not_sd').length,
+        notFound: results.filter((r: any) => r.status === 'not_found').length,
+        errors: results.filter((r: any) => r.status === 'error').length,
+      };
+
+      res.json({ summary, results });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
     }
   });
 
