@@ -142,12 +142,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: 'Asset ID is required' });
       }
       
-      // Check if this looks like a valid CMS Asset ID (typically starts with 'A' and is numeric after)
-      const isValidAssetIdFormat = /^A\d+$/.test(assetId);
+      // Check if this looks like a valid CMS Asset ID
+      // Sound recordings: A + digits (e.g. A974506051335250)
+      // Composition shares: AA + alphanumeric (e.g. AABLEMHKVE3ABD6)
+      const isValidAssetIdFormat = /^A[A-Z0-9]{5,}$/i.test(assetId);
       if (!isValidAssetIdFormat) {
         return res.json({ 
           found: false, 
-          message: `Invalid asset ID format. YouTube CMS Asset IDs start with 'A' followed by numbers (e.g., A717476652558343). The current ID "${assetId}" appears to be a video ID, not an asset ID.`,
+          message: `Invalid asset ID format. The current ID "${assetId}" appears to be a video ID, not a CMS asset ID.`,
           invalidFormat: true,
         });
       }
@@ -765,7 +767,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const allCompositions = await storage.getCompositions();
       const toSync = allCompositions.filter(c =>
         c.ytAssetId &&
-        /^A\d+$/.test(c.ytAssetId) &&
+        /^A[A-Z0-9]{5,}$/i.test(c.ytAssetId) &&
         (c.mechanicalRights === 0 || c.mechanicalRights === null) &&
         (c.performanceRights === 0 || c.performanceRights === null) &&
         (c.synchronizationRights === 0 || c.synchronizationRights === null)
@@ -1504,11 +1506,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Check if asset ID looks like a valid CMS asset ID
-      const isValidAssetIdFormat = /^A\d+$/.test(composition.ytAssetId);
+      // Sound recordings: A + digits; Composition shares: AA + alphanumeric
+      const isValidAssetIdFormat = /^A[A-Z0-9]{5,}$/i.test(composition.ytAssetId);
       if (!isValidAssetIdFormat) {
         return res.status(400).json({ 
           error: 'Invalid Asset ID format',
-          message: `YouTube CMS Asset IDs start with 'A' followed by numbers. Current ID "${composition.ytAssetId}" appears to be a video ID.`,
+          message: `Current ID "${composition.ytAssetId}" appears to be a video ID, not a CMS asset ID.`,
           hint: 'Find the correct CMS Asset ID in YouTube Studio Content Manager and update this composition.'
         });
       }
@@ -2628,13 +2631,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         id: c.id,
         title: c.title,
         ytAssetId: c.ytAssetId,
-        hasCmsAssetId: c.ytAssetId ? /^A\d+$/.test(c.ytAssetId) : false,
+        hasCmsAssetId: c.ytAssetId ? /^A[A-Z0-9]{5,}$/i.test(c.ytAssetId) : false,
         mechanicalRights: c.mechanicalRights,
         performanceRights: c.performanceRights,
       }));
       
-      const cmsAssetCount = allCompositions.filter(c => c.ytAssetId && /^A\d+$/.test(c.ytAssetId)).length;
-      const videoIdCount = allCompositions.filter(c => c.ytAssetId && !/^A\d+$/.test(c.ytAssetId)).length;
+      const cmsAssetCount = allCompositions.filter(c => c.ytAssetId && /^A[A-Z0-9]{5,}$/i.test(c.ytAssetId)).length;
+      const videoIdCount = allCompositions.filter(c => c.ytAssetId && !/^A[A-Z0-9]{5,}$/i.test(c.ytAssetId)).length;
       
       // Try to get content owner info
       let contentOwnerInfo = null;

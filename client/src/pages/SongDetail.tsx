@@ -53,7 +53,9 @@ interface YouTubeOwnershipData {
 // Check if asset ID is a valid CMS Asset ID format (starts with 'A' followed by numbers)
 const isValidCmsAssetId = (id: string | null | undefined): boolean => {
   if (!id) return false;
-  return /^A\d+$/.test(id);
+  // Sound recordings: A followed by digits (e.g. A974506051335250)
+  // Composition shares: AA followed by alphanumeric (e.g. AABLEMHKVE3ABD6)
+  return /^A[A-Z0-9]{5,}$/i.test(id);
 };
 
 const TERRITORY_NAMES: Record<string, string> = {
