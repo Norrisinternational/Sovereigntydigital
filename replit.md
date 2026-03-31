@@ -159,6 +159,15 @@ Preferred communication style: Simple, everyday language.
 - Get token endpoint: `/api/youtube/get-refresh-token` (returns token for UI export)
 - Security: Import endpoint restricted to development environment only
 
+**MLC API Integration** (confirmed working endpoints as of March 2026):
+- Auth: `POST https://public-api.themlc.com/oauth/token` with `{username, password}` → returns `{accessToken, idToken, refreshToken}`
+- Search: `POST https://public-api.themlc.com/search/works` with `{workTitle}` + **idToken** Bearer → returns `{totalResults, nextToken, mlcSongCodes:[]}`
+- Works detail: `POST https://public-api.themlc.com/works` with `[{mlcSongCode:...},...]` + **idToken** Bearer → returns `[]` if SD not publisher, or work objects if SD is registered publisher
+- `api.themlc.com/v1` domain fails DNS from Replit — use `public-api.themlc.com` only
+- accessToken gives 401 on search/works; always use **idToken** for those endpoints
+- Response has two states: `{found:true, registeredWithSD:true, ...}` or `{found:true, registeredWithSD:false, message:...}`
+- Diagnostic endpoint: `GET /api/mlc/debug` for live API testing
+
 **Rights Audit Feature**: Global search across all platforms to identify collection gaps:
 - Searches YouTube CMS globally (ownershipRestriction: 'NONE') - finds assets owned by others
 - Searches MLC API with title + writers

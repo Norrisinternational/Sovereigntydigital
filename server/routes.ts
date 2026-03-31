@@ -1026,28 +1026,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (mlcResults.length === 0) {
         return res.json({ 
           found: false,
-          message: 'No matching works found in MLC database',
+          message: 'Work not found in MLC database',
           searchedTitle: composition.title,
           searchedWriters: composition.writers || []
         });
       }
 
-      // Get full details for the first (best) match
-      const bestMatch = mlcResults[0];
+      const bestMatch = mlcResults[0] as any;
+
+      // If foundGlobally is set, the song exists in MLC but SD is not registered as publisher
+      if (bestMatch.foundGlobally && !bestMatch.workTitle) {
+        return res.json({
+          found: true,
+          registeredWithSD: false,
+          message: 'Work found in MLC but Sovereignty Digital is not listed as a publisher',
+          mlcSongCode: bestMatch.mlcSongCode,
+          allMatches: mlcResults.map((r: any) => ({ mlcSongCode: r.mlcSongCode }))
+        });
+      }
+
+      // SD is registered as publisher — get full details
       if (bestMatch.mlcSongCode) {
         const workDetails = await getMLCWorkDetails(bestMatch.mlcSongCode);
         
         if (workDetails) {
           return res.json({
             found: true,
+            registeredWithSD: true,
             mlcSongCode: workDetails.mlcSongCode,
             title: workDetails.primaryTitle,
             iswc: workDetails.iswc,
             artists: workDetails.artists,
             writers: formatMLCWriters(workDetails.writers),
             publishers: formatMLCPublishers(workDetails.publishers),
-            alternateTitles: workDetails.akas?.map(a => a.akaTitle) || [],
-            allMatches: mlcResults.map(r => ({
+            alternateTitles: workDetails.akas?.map((a: any) => a.akaTitle) || [],
+            allMatches: mlcResults.map((r: any) => ({
               mlcSongCode: r.mlcSongCode,
               title: r.workTitle,
               iswc: r.iswc
@@ -1056,16 +1069,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Return basic match info if details fetch failed
+      // Return basic match info if work details unavailable
       return res.json({
         found: true,
+        registeredWithSD: true,
         mlcSongCode: bestMatch.mlcSongCode,
         title: bestMatch.workTitle,
         iswc: bestMatch.iswc,
-        writers: bestMatch.writers?.map(w => 
+        writers: bestMatch.writers?.map((w: any) => 
           [w.writerFirstName, w.writerLastName].filter(Boolean).join(' ')
         ) || [],
-        allMatches: mlcResults.map(r => ({
+        allMatches: mlcResults.map((r: any) => ({
           mlcSongCode: r.mlcSongCode,
           title: r.workTitle,
           iswc: r.iswc
@@ -1079,48 +1093,136 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Diagnostic endpoint — tests both URL variants and token types live
   app.get("/api/mlc/debug", async (req, res) => {
+    const runTest = async (label: string, url: string, body: object, token: string) => {
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify(body),
+        });
+        const text = await r.text();
+        return { label, status: r.status, body: text.substring(0, 400) };
+      } catch (e: any) {
+        return { label, status: 'NETWORK_ERROR', body: e.message };
+      }
+    };
+
     try {
       const accessToken = await getMLCAccessToken();
-      const testBody = JSON.stringify({ workTitle: 'test' });
-      const headers = (token: string) => ({
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
+      // Also grab idToken from cached state via a fresh auth call
+      // (getMLCAccessToken returns accessToken; idToken is in cachedToken but not exported)
+      // We'll test both tokens by pulling fresh via the auth response
+      const authResp = await fetch('https://public-api.themlc.com/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: process.env.MLC_API_USERNAME, password: process.env.MLC_API_PASSWORD }),
       });
+      const authData = await authResp.json() as any;
+      const idToken: string = authData.idToken || '';
 
-      // Test 1: api.themlc.com/v1 + accessToken + workTitle
-      const r1 = await fetch('https://api.themlc.com/v1/search/songcode', {
-        method: 'POST', headers: headers(accessToken), body: testBody,
-      });
-      const r1body = await r1.text();
+      // Only test public-api.themlc.com (v1 domain fails DNS from this host)
+      // idToken is the working auth token. Try all plausible field names + request styles.
+      const BASE = 'https://public-api.themlc.com';
+      const SONG = 'Shape of You';
 
-      // Test 2: public-api.themlc.com + accessToken + workTitle
-      const r2 = await fetch('https://public-api.themlc.com/search/songcode', {
-        method: 'POST', headers: headers(accessToken), body: testBody,
-      });
-      const r2body = await r2.text();
+      // Helper for form-encoded POST
+      const runFormTest = async (label: string, url: string, params: Record<string,string>, token: string) => {
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(params).toString(),
+          });
+          const text = await r.text();
+          return { label, status: r.status, body: text.substring(0, 400) };
+        } catch (e: any) {
+          return { label, status: 'NETWORK_ERROR', body: e.message };
+        }
+      };
 
-      // Test 3: api.themlc.com/v1 + accessToken + title (old key)
-      const r3 = await fetch('https://api.themlc.com/v1/search/songcode', {
-        method: 'POST', headers: headers(accessToken), body: JSON.stringify({ title: 'test' }),
-      });
-      const r3body = await r3.text();
+      // Helper for GET with query params
+      const runGetTest = async (label: string, url: string, params: Record<string,string>, token: string) => {
+        try {
+          const qs = new URLSearchParams(params).toString();
+          const r = await fetch(`${url}?${qs}`, {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' },
+          });
+          const text = await r.text();
+          return { label, status: r.status, body: text.substring(0, 400) };
+        } catch (e: any) {
+          return { label, status: 'NETWORK_ERROR', body: e.message };
+        }
+      };
 
-      // Test 4: public-api.themlc.com + accessToken + title (old key)
-      const r4 = await fetch('https://public-api.themlc.com/search/songcode', {
-        method: 'POST', headers: headers(accessToken), body: JSON.stringify({ title: 'test' }),
-      });
-      const r4body = await r4.text();
+      // CONFIRMED WORKING: POST /search/works + workTitle + idToken → 200
+      // Now test work detail retrieval using MLC song codes from search results
+      // We'll use 'SJ1H77' which was returned from the "Shape of You" search
+      const KNOWN_CODE = 'SJ1H77';
+
+      // Helper for raw body (bare array etc)
+      const runRawTest = async (label: string, url: string, rawBody: string, token: string) => {
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: rawBody,
+          });
+          const text = await r.text();
+          return { label, status: r.status, body: text.substring(0, 500) };
+        } catch (e: any) {
+          return { label, status: 'NETWORK_ERROR', body: e.message };
+        }
+      };
+
+      const runRaw2Test = async (label: string, url: string, rawBody: string, token: string, ct = 'application/json') => {
+        try {
+          const headers: any = { 'Accept': 'application/json', 'Content-Type': ct };
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+          const r = await fetch(url, { method: 'POST', headers, body: rawBody });
+          const text = await r.text();
+          return { label, status: r.status, body: text.substring(0, 500) };
+        } catch (e: any) {
+          return { label, status: 'NETWORK_ERROR', body: e.message };
+        }
+      };
+
+      // CONFIRMED WORKING API FLOW:
+      // 1. POST /search/works + {workTitle} + idToken → 200 + {totalResults, mlcSongCodes:[...]}
+      // 2. POST /works + [{mlcSongCode},...] + idToken → 200 + [] (empty if not in our catalog)
+      //    Non-empty results = works where Sovereignty Digital is a registered publisher in MLC
+
+      // Test with real composition title to verify end-to-end
+      const r1 = await runTest('search-shapeof-you', `${BASE}/search/works`, { workTitle: SONG }, idToken);
+      const r2 = await runTest('search-exact-title', `${BASE}/search/works`, { workTitle: 'Perfect' }, idToken);
+
+      // Test /works lookup with codes from above search
+      let codesFromSearch: string[] = [];
+      try {
+        const parsed = JSON.parse(r1.body as string);
+        codesFromSearch = (parsed.mlcSongCodes || []).slice(0, 3);
+      } catch (e) {}
+
+      const r3 = await runRaw2Test('works-lookup',
+        `${BASE}/works`,
+        JSON.stringify(codesFromSearch.map((c: string) => ({ mlcSongCode: c }))),
+        idToken);
 
       res.json({
-        tokenPreview: `${accessToken.substring(0, 20)}...`,
-        test1_v1_accessToken_workTitle: { status: r1.status, body: r1body.substring(0, 300) },
-        test2_publicApi_accessToken_workTitle: { status: r2.status, body: r2body.substring(0, 300) },
-        test3_v1_accessToken_titleKey: { status: r3.status, body: r3body.substring(0, 300) },
-        test4_publicApi_accessToken_titleKey: { status: r4.status, body: r4body.substring(0, 300) },
+        accessTokenPreview: `${accessToken.substring(0, 30)}...`,
+        idTokenPreview: idToken ? `${idToken.substring(0, 30)}...` : 'none',
+        confirmedEndpoints: {
+          search: 'POST /search/works + {workTitle} + idToken → 200',
+          detail: 'POST /works + [{mlcSongCode},...] + idToken → 200 (empty if not our catalog)',
+        },
+        results: [r1, r2, r3],
       });
     } catch (e: any) {
-      res.json({ error: e.message });
+      res.json({ authError: e.message });
     }
   });
 

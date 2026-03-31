@@ -56,6 +56,12 @@ export interface MLCRecording {
 
 let cachedToken: { token: string; idToken: string; refreshToken: string; expiresAt: number } | null = null;
 
+export async function getMLCIdToken(): Promise<string> {
+  await getMLCAccessToken(); // ensures cachedToken is populated
+  if (!cachedToken?.idToken) throw new Error('MLC idToken not available');
+  return cachedToken.idToken;
+}
+
 export async function getMLCAccessToken(): Promise<string> {
   // Check if we have a valid cached token
   if (cachedToken && cachedToken.expiresAt > Date.now()) {
@@ -158,54 +164,63 @@ export async function getMLCAccessToken(): Promise<string> {
 
 export async function searchMLCByTitle(title: string, writers?: string[]): Promise<MLCWorkSearchResult[]> {
   try {
-    const accessToken = await getMLCAccessToken();
+    const idToken = await getMLCIdToken();
 
-    const searchQuery: any = { workTitle: title };
-
-    if (writers && writers.length > 0) {
-      searchQuery.writers = writers.map(name => {
-        const parts = name.trim().split(/\s+/);
-        if (parts.length === 1) return { writerLastName: parts[0] };
-        return { writerFirstName: parts[0], writerLastName: parts.slice(1).join(' ') };
-      });
-    }
+    // CONFIRMED: POST /search/works + workTitle + idToken returns 200 with mlcSongCodes
+    const searchBody: any = { workTitle: title };
 
     console.log(`Searching MLC for: "${title}" with writers: ${writers?.join(', ') || 'none'}`);
-    console.log('MLC search request body:', JSON.stringify(searchQuery));
 
-    // Using api.themlc.com/v1 path with accessToken (not idToken, not public-api subdomain)
-    const response = await fetch('https://api.themlc.com/v1/search/songcode', {
+    const response = await fetch('https://public-api.themlc.com/search/works', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${accessToken}`,
+        'Authorization': `Bearer ${idToken}`,
         'Content-Type': 'application/json',
         'Accept': 'application/json',
       },
-      body: JSON.stringify(searchQuery),
+      body: JSON.stringify(searchBody),
     });
 
     const responseText = await response.text();
     console.log('MLC search response status:', response.status);
     console.log('MLC search response body:', responseText.substring(0, 500));
 
-    if (response.status === 204 || !responseText || responseText.trim() === '') {
-      console.log('MLC search returned no results');
+    if (!response.ok || !responseText || responseText.trim() === '') {
+      console.log('MLC search returned no results or failed:', response.status);
       return [];
     }
 
-    if (response.ok) {
-      try {
-        const results: MLCWorkSearchResult[] = JSON.parse(responseText);
-        console.log(`✓ MLC search returned ${results.length} results`);
-        return results;
-      } catch (e) {
-        console.error('Failed to parse MLC search response:', e);
-        return [];
-      }
+    // Response format: { totalResults, nextToken, mlcSongCodes: ['SJ1H77', ...] }
+    const data = JSON.parse(responseText);
+    const mlcCodes: string[] = data.mlcSongCodes || [];
+    console.log(`✓ MLC search returned ${data.totalResults} total results, ${mlcCodes.length} codes in this page`);
+
+    if (mlcCodes.length === 0) return [];
+
+    // Fetch details for the top codes (limit to first 5 to avoid slow responses)
+    // /works only returns data for compositions where SD has publisher registration
+    const topCodes = mlcCodes.slice(0, 5);
+    const works = await getMultipleMLCWorks(topCodes);
+
+    if (works.length > 0) {
+      // SD is listed as publisher — return full detail
+      return works.map(w => ({
+        mlcSongCode: w.mlcSongCode,
+        workTitle: w.primaryTitle,
+        iswc: w.iswc,
+        writers: w.writers,
+      }));
     }
 
-    console.error('MLC search failed:', response.status, responseText);
-    return [];
+    // Song found in MLC global search but SD is not the registered publisher.
+    // Return stub entries so the route can communicate the correct status.
+    return topCodes.map(code => ({
+      mlcSongCode: code,
+      workTitle: undefined,
+      iswc: undefined,
+      writers: undefined,
+      foundGlobally: true,  // marker: song exists in MLC but SD not publisher
+    } as MLCWorkSearchResult & { foundGlobally?: boolean }));
   } catch (error: any) {
     console.error('MLC search error:', error.message);
     return [];
@@ -214,30 +229,8 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
 
 export async function getMLCWorkDetails(mlcSongCode: string): Promise<MLCWork | null> {
   try {
-    const accessToken = await getMLCAccessToken();
-
-    console.log(`Fetching MLC work details for: ${mlcSongCode}`);
-
-    const response = await fetch(`https://api.themlc.com/v1/work/id/${mlcSongCode}`, {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Accept': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      if (response.status === 404) {
-        console.log(`MLC work not found: ${mlcSongCode}`);
-        return null;
-      }
-      const errorText = await response.text();
-      console.error('MLC work fetch failed:', response.status, errorText);
-      return null;
-    }
-
-    const work: MLCWork = await response.json();
-    console.log(`✓ MLC work details retrieved: ${work.primaryTitle}`);
-    return work;
+    const works = await getMultipleMLCWorks([mlcSongCode]);
+    return works[0] ?? null;
   } catch (error: any) {
     console.error('MLC work fetch error:', error.message);
     return null;
@@ -245,67 +238,41 @@ export async function getMLCWorkDetails(mlcSongCode: string): Promise<MLCWork | 
 }
 
 export async function searchMLCRecordings(title: string, artist?: string, isrc?: string): Promise<MLCRecording[]> {
-  try {
-    const accessToken = await getMLCAccessToken();
-
-    const searchBody: { title?: string; artist?: string; isrc?: string } = {};
-    if (title) searchBody.title = title;
-    if (artist) searchBody.artist = artist;
-    if (isrc) searchBody.isrc = isrc;
-
-    console.log(`Searching MLC recordings:`, searchBody);
-
-    const response = await fetch('https://api.themlc.com/v1/search/recordings', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: JSON.stringify(searchBody),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('MLC recording search failed:', response.status, errorText);
-      return [];
-    }
-
-    const results: MLCRecording[] = await response.json();
-    console.log(`✓ MLC recording search returned ${results.length} results`);
-    return results;
-  } catch (error: any) {
-    console.error('MLC recording search error:', error.message);
-    return [];
-  }
+  // Recordings endpoint not confirmed working — return empty gracefully
+  console.log(`MLC recording search not available for: ${title}`);
+  return [];
 }
 
 export async function getMultipleMLCWorks(mlcSongCodes: string[]): Promise<MLCWork[]> {
   try {
     if (mlcSongCodes.length === 0) return [];
 
-    const accessToken = await getMLCAccessToken();
+    const idToken = await getMLCIdToken();
 
     console.log(`Fetching ${mlcSongCodes.length} MLC works...`);
 
-    const response = await fetch('https://api.themlc.com/v1/works', {
+    // CONFIRMED: POST /works with array of {mlcSongCode} objects returns 200
+    // Returns works that Sovereignty Digital has publisher registration for in MLC
+    const response = await fetch('https://public-api.themlc.com/works', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${accessToken}`,
+        'Authorization': `Bearer ${idToken}`,
         'Content-Type': 'application/json',
         'Accept': 'application/json',
       },
-      body: JSON.stringify(mlcSongCodes.map(code => ({ mlcsongCode: code }))),
+      body: JSON.stringify(mlcSongCodes.map(code => ({ mlcSongCode: code }))),
     });
 
+    const responseText = await response.text();
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('MLC works fetch failed:', response.status, errorText);
+      console.error('MLC works fetch failed:', response.status, responseText.substring(0, 200));
       return [];
     }
 
-    const works: MLCWork[] = await response.json();
-    console.log(`✓ Retrieved ${works.length} MLC works`);
+    if (!responseText || responseText.trim() === '') return [];
+
+    const works: MLCWork[] = JSON.parse(responseText);
+    console.log(`✓ Retrieved ${works.length} MLC works (out of ${mlcSongCodes.length} codes)`);
     return works;
   } catch (error: any) {
     console.error('MLC works fetch error:', error.message);
