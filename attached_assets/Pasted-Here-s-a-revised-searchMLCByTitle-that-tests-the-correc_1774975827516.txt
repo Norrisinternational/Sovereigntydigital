@@ -1,0 +1,73 @@
+Here's a revised searchMLCByTitle that tests the correct URL, uses accessToken (not idToken), and tries the most likely correct body shape:
+typescriptexport async function searchMLCByTitle(title: string, writers?: string[]): Promise<MLCWorkSearchResult[]> {
+  try {
+    const accessToken = await getMLCAccessToken();
+
+    const searchQuery: any = { workTitle: title }; // Try workTitle instead of title
+
+    if (writers && writers.length > 0) {
+      searchQuery.writers = writers.map(name => {
+        const parts = name.trim().split(/\s+/);
+        if (parts.length === 1) return { writerLastName: parts[0] };
+        return { writerFirstName: parts[0], writerLastName: parts.slice(1).join(' ') };
+      });
+    }
+
+    console.log(`Searching MLC for: "${title}"`);
+
+    // Try v1 path with accessToken
+    const response = await fetch('https://api.themlc.com/v1/search/songcode', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,  // accessToken, not idToken
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify(searchQuery),
+    });
+
+    console.log('MLC search status:', response.status);
+    const responseText = await response.text();
+    console.log('MLC search body:', responseText.substring(0, 500));
+
+    if (response.status === 204 || !responseText?.trim()) return [];
+    if (response.ok) {
+      try { return JSON.parse(responseText) as MLCWorkSearchResult[]; }
+      catch (e) { return []; }
+    }
+    return [];
+  } catch (error: any) {
+    console.error('MLC search error:', error.message);
+    return [];
+  }
+}
+Also update getMLCWorkDetails, searchMLCRecordings, and getMultipleMLCWorks to use accessToken the same way — pull it from getMLCAccessToken() directly rather than cachedToken.idToken.
+Diagnostic Step First
+Before changing the search logic, add this temporary debug endpoint to routes.ts so you can test live without triggering the full UI flow:
+typescriptapp.get('/api/mlc/debug', async (req, res) => {
+  try {
+    const accessToken = await getMLCAccessToken();
+    
+    // Test 1: v1 path + accessToken
+    const r1 = await fetch('https://api.themlc.com/v1/search/songcode', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workTitle: 'test' }),
+    });
+    
+    // Test 2: public-api path + accessToken  
+    const r2 = await fetch('https://public-api.themlc.com/search/songcode', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workTitle: 'test' }),
+    });
+
+    res.json({
+      test1: { status: r1.status, body: await r1.text() },
+      test2: { status: r2.status, body: await r2.text() },
+    });
+  } catch (e: any) {
+    res.json({ error: e.message });
+  }
+});
+Hit /api/mlc/debug in your browser and share what comes back — the status codes and response bodies from both tests will tell us definitively which URL and token combination MLC accepts. That's the fastest path to a confirmed fix.

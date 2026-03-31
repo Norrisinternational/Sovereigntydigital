@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema, type Claimer } from "@shared/schema";
 import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, resolveContentOwnerNames, fetchAssetDetailsByIds, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
-import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers } from "./mlc";
+import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers, getMLCAccessToken } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
 import { validateWebhookUrl, sendWebhook, sendSyncCompletedWebhook, sendConflictWebhook, sendInsufficientWebhook } from "./webhook";
 
@@ -1077,7 +1077,53 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Bulk MLC sync - auto-populate MLC data for all compositions without MLC status
+  // Diagnostic endpoint — tests both URL variants and token types live
+  app.get("/api/mlc/debug", async (req, res) => {
+    try {
+      const accessToken = await getMLCAccessToken();
+      const testBody = JSON.stringify({ workTitle: 'test' });
+      const headers = (token: string) => ({
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      });
+
+      // Test 1: api.themlc.com/v1 + accessToken + workTitle
+      const r1 = await fetch('https://api.themlc.com/v1/search/songcode', {
+        method: 'POST', headers: headers(accessToken), body: testBody,
+      });
+      const r1body = await r1.text();
+
+      // Test 2: public-api.themlc.com + accessToken + workTitle
+      const r2 = await fetch('https://public-api.themlc.com/search/songcode', {
+        method: 'POST', headers: headers(accessToken), body: testBody,
+      });
+      const r2body = await r2.text();
+
+      // Test 3: api.themlc.com/v1 + accessToken + title (old key)
+      const r3 = await fetch('https://api.themlc.com/v1/search/songcode', {
+        method: 'POST', headers: headers(accessToken), body: JSON.stringify({ title: 'test' }),
+      });
+      const r3body = await r3.text();
+
+      // Test 4: public-api.themlc.com + accessToken + title (old key)
+      const r4 = await fetch('https://public-api.themlc.com/search/songcode', {
+        method: 'POST', headers: headers(accessToken), body: JSON.stringify({ title: 'test' }),
+      });
+      const r4body = await r4.text();
+
+      res.json({
+        tokenPreview: `${accessToken.substring(0, 20)}...`,
+        test1_v1_accessToken_workTitle: { status: r1.status, body: r1body.substring(0, 300) },
+        test2_publicApi_accessToken_workTitle: { status: r2.status, body: r2body.substring(0, 300) },
+        test3_v1_accessToken_titleKey: { status: r3.status, body: r3body.substring(0, 300) },
+        test4_publicApi_accessToken_titleKey: { status: r4.status, body: r4body.substring(0, 300) },
+      });
+    } catch (e: any) {
+      res.json({ error: e.message });
+    }
+  });
+
   app.post("/api/mlc/bulk-sync", async (req, res) => {
     try {
       console.log('=== Starting Bulk MLC Sync ===');
