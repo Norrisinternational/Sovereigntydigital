@@ -1491,6 +1491,119 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Combined all-rights-holders: merges YouTube CMS + MLC + local DB claimers
+  app.get("/api/compositions/:id/all-rights-holders", async (req, res) => {
+    try {
+      const composition = await storage.getComposition(req.params.id);
+      if (!composition) return res.status(404).json({ error: 'Composition not found' });
+
+      const holders = new Map<string, {
+        name: string;
+        mechanical: number | null;
+        performance: number | null;
+        synchronization: number | null;
+        sources: Set<string>;
+        isSD: boolean;
+      }>();
+
+      const upsert = (name: string, mech: number | null, perf: number | null, sync: number | null, source: string) => {
+        if (!holders.has(name)) {
+          holders.set(name, { name, mechanical: null, performance: null, synchronization: null, sources: new Set(), isSD: name === 'Sovereignty Digital' });
+        }
+        const h = holders.get(name)!;
+        if (mech !== null) h.mechanical = mech;
+        if (perf !== null) h.performance = perf;
+        if (sync !== null) h.synchronization = sync;
+        h.sources.add(source);
+      };
+
+      // 1. Local DB claimers (from CSV imports or previous syncs)
+      const dbClaimers = await storage.getClaimersForComposition(composition.id);
+      for (const c of dbClaimers) {
+        upsert(
+          c.name,
+          c.mechanicalRights ?? null,
+          c.performanceRights ?? null,
+          c.synchronizationRights ?? null,
+          'local'
+        );
+      }
+
+      // 2. YouTube CMS ownership (SD's registered share + any conflicts)
+      if (composition.ytAssetId && /^A[A-Z0-9]{5,}$/i.test(composition.ytAssetId)) {
+        try {
+          const ytResult = await getGlobalAssetOwnership(composition.ytAssetId);
+          if (ytResult?.claimants) {
+            for (const c of ytResult.claimants) {
+              const mech = c.mechanical ?? (ytResult.usesGeneralRights ? c.general : null) ?? null;
+              const perf = c.performance ?? (ytResult.usesGeneralRights ? c.general : null) ?? null;
+              const sync = c.synchronization ?? (ytResult.usesGeneralRights ? c.general : null) ?? null;
+              upsert(c.name, mech, perf, sync, `youtube-${c.source}`);
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 3. MLC publisher data — all registered publishers for this composition
+      if (composition.title && !/^[A-Z0-9]{10,}$/i.test(composition.title)) {
+        try {
+          const { getMLCIdToken } = await import('./mlc');
+          const idToken = await getMLCIdToken();
+          const searchResp = await fetch('https://public-api.themlc.com/search/works', {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${idToken}`, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ workTitle: composition.title.trim() }),
+          });
+          if (searchResp.ok) {
+            const searchData = await searchResp.json() as any;
+            const codes: string[] = (searchData.mlcSongCodes || []).slice(0, 5);
+            if (codes.length > 0) {
+              const mlcWorks = await getMultipleMLCWorks(codes);
+              for (const work of mlcWorks) {
+                const pubs = formatMLCPublishers(work.publishers);
+                for (const pub of pubs) {
+                  if (pub.name && pub.name !== 'Unknown') {
+                    const share = pub.share != null ? pub.share : null;
+                    upsert(pub.name, share, share, share, 'mlc');
+                  }
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      const result = Array.from(holders.values())
+        .filter(h => {
+          // Remove "Unknown" entries that have no meaningful data
+          if (h.name === 'Unknown' && !h.mechanical && !h.performance && !h.synchronization) return false;
+          // Remove raw content owner IDs that look like YouTube internal IDs (not resolved)
+          if (/^[A-Za-z0-9_-]{20,}$/.test(h.name) && !h.isSD) return false;
+          return true;
+        })
+        .map(h => ({
+          name: h.name,
+          mechanical: h.mechanical,
+          performance: h.performance,
+          synchronization: h.synchronization,
+          sources: Array.from(h.sources),
+          isSD: h.isSD,
+        }));
+
+      // Sort: SD first, then alphabetical
+      result.sort((a, b) => {
+        if (a.isSD) return -1;
+        if (b.isSD) return 1;
+        return a.name.localeCompare(b.name);
+      });
+
+      res.json({ found: true, holders: result });
+    } catch (e: any) {
+      console.error('Error fetching all rights holders:', e.message);
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   // Sync ownership data from YouTube CMS to local database
   // This updates the composition's writers and creates claimers from ownership
   app.post("/api/compositions/:id/sync-youtube-ownership", async (req, res) => {

@@ -22,21 +22,18 @@ interface CompositionWithClaimers extends Composition {
   claimers?: ClaimerInfo[];
 }
 
-interface GlobalClaimant {
+interface RightsHolder {
   name: string;
-  territories?: string[];
-  source?: string;
-  mechanical?: number;
-  performance?: number;
-  synchronization?: number;
-  general?: number;
+  mechanical: number | null;
+  performance: number | null;
+  synchronization: number | null;
+  sources: string[];
+  isSD: boolean;
 }
 
-interface GlobalOwnershipData {
+interface AllRightsHoldersData {
   found: boolean;
-  hasConflicts?: boolean;
-  usesGeneralRights?: boolean;
-  claimants?: GlobalClaimant[];
+  holders?: RightsHolder[];
   message?: string;
 }
 
@@ -76,10 +73,10 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
 
   const isUnknown = hasUnknownTitle(song.title, song.ytAssetId);
 
-  const { data: globalOwnership, isLoading: loadingOwnership } = useQuery<GlobalOwnershipData>({
-    queryKey: ['/api/compositions', song.id, 'youtube-global-ownership'],
+  const { data: allHolders, isLoading: loadingOwnership } = useQuery<AllRightsHoldersData>({
+    queryKey: ['/api/compositions', song.id, 'all-rights-holders'],
     queryFn: async () => {
-      const res = await fetch(`/api/compositions/${song.id}/youtube-global-ownership`);
+      const res = await fetch(`/api/compositions/${song.id}/all-rights-holders`);
       if (!res.ok) throw new Error('Failed to fetch');
       return res.json();
     },
@@ -87,7 +84,7 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
     staleTime: 5 * 60 * 1000,
   });
 
-  const claimants = globalOwnership?.claimants ?? [];
+  const holders = allHolders?.holders ?? [];
   const localClaimers = song.claimers ?? [];
 
   const handleRowClick = () => setExpanded(e => !e);
@@ -175,26 +172,14 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
             {loadingOwnership ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground py-1">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                Fetching rights holder data from YouTube CMS…
+                Loading rights holder data…
               </div>
-            ) : !globalOwnership?.found ? (
+            ) : holders.length === 0 ? (
               <p className="text-sm text-muted-foreground py-1">
-                {globalOwnership?.message || "No ownership data available in YouTube CMS"}
+                No rights holder data found in YouTube CMS, MLC, or local records
               </p>
-            ) : claimants.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-1">No rights holders registered in YouTube CMS</p>
             ) : (
               <div>
-                {globalOwnership.hasConflicts && (
-                  <p className="text-xs text-red-500 mb-2">
-                    Ownership conflict — total claims exceed 100%
-                  </p>
-                )}
-                {globalOwnership.usesGeneralRights && (
-                  <p className="text-xs text-muted-foreground mb-2">
-                    General rights apply to all right types
-                  </p>
-                )}
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-xs text-muted-foreground">
@@ -202,47 +187,29 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
                       <th className="text-center font-medium pb-1.5 pr-6">Mechanical</th>
                       <th className="text-center font-medium pb-1.5 pr-6">Performance</th>
                       <th className="text-center font-medium pb-1.5 pr-6">Sync</th>
-                      <th className="text-left font-medium pb-1.5 hidden sm:table-cell">Territories</th>
-                      <th className="text-center font-medium pb-1.5">Source</th>
+                      <th className="text-left font-medium pb-1.5">Source</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {claimants.map((c, i) => {
-                      const mech = c.mechanical ?? c.general ?? 0;
-                      const perf = c.performance ?? c.general ?? 0;
-                      const sync = c.synchronization ?? c.general ?? 0;
-                      const isSD = c.name === "Sovereignty Digital";
-                      return (
-                        <tr
-                          key={i}
-                          className={cn("border-t border-border/50", isSD && "bg-green-500/5")}
-                          data-testid={`row-holder-${song.ytAssetId}-${i}`}
-                        >
-                          <td className={cn("py-1.5 pr-6 font-medium", isSD && "text-green-700 dark:text-green-400")}>
-                            {c.name}
-                          </td>
-                          <td className="py-1.5 pr-6 text-center"><ClaimerPct val={mech} /></td>
-                          <td className="py-1.5 pr-6 text-center"><ClaimerPct val={perf} /></td>
-                          <td className="py-1.5 pr-6 text-center"><ClaimerPct val={sync} /></td>
-                          <td className="py-1.5 pr-6 text-xs text-muted-foreground hidden sm:table-cell">
-                            {c.territories && c.territories.length > 0
-                              ? c.territories.length === 1
-                                ? c.territories[0]
-                                : `${c.territories[0]} +${c.territories.length - 1}`
-                              : "—"}
-                          </td>
-                          <td className="py-1.5 text-center">
-                            {c.source === "conflict" ? (
-                              <Badge variant="destructive" className="text-xs">Conflict</Badge>
-                            ) : c.source === "both" ? (
-                              <Badge variant="secondary" className="text-xs">Both</Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-xs">Effective</Badge>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {holders.map((h, i) => (
+                      <tr
+                        key={i}
+                        className={cn("border-t border-border/50", h.isSD && "bg-green-500/5")}
+                        data-testid={`row-holder-${song.ytAssetId}-${i}`}
+                      >
+                        <td className={cn("py-1.5 pr-6 font-medium", h.isSD && "text-green-700 dark:text-green-400")}>
+                          {h.name}
+                        </td>
+                        <td className="py-1.5 pr-6 text-center"><ClaimerPct val={h.mechanical} /></td>
+                        <td className="py-1.5 pr-6 text-center"><ClaimerPct val={h.performance} /></td>
+                        <td className="py-1.5 pr-6 text-center"><ClaimerPct val={h.synchronization} /></td>
+                        <td className="py-1.5 text-xs text-muted-foreground">
+                          {h.sources.includes('mlc') && <span className="mr-1">MLC</span>}
+                          {h.sources.some(s => s.startsWith('youtube')) && <span className="mr-1">YouTube</span>}
+                          {h.sources.includes('local') && <span>Local</span>}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

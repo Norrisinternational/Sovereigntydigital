@@ -1204,12 +1204,30 @@ export async function getGlobalAssetOwnership(assetId: string): Promise<any> {
       source: 'effective' | 'conflict' | 'both';
     }>();
 
+    // Collect all raw owner IDs first so we can batch-resolve them
+    const allOwnershipSections = [
+      ...(asset.ownership?.mechanical || []),
+      ...(asset.ownership?.performance || []),
+      ...(asset.ownership?.synchronization || []),
+      ...(asset.ownership?.general || []),
+      ...(asset.ownershipConflicts?.mechanical || []),
+      ...(asset.ownershipConflicts?.performance || []),
+      ...(asset.ownershipConflicts?.synchronization || []),
+      ...(asset.ownershipConflicts?.general || []),
+    ];
+    const rawOwnerIds = [...new Set(allOwnershipSections.map(e => e.owner).filter(Boolean))];
+
+    // Batch-resolve all content owner IDs to display names
+    const nameMap = await resolveContentOwnerNames(rawOwnerIds);
+    // Always ensure SD's own ID maps to its display name
+    nameMap.set(contentOwner.id, contentOwner.displayName);
+
+    const resolveName = (rawId: string) => nameMap.get(rawId) || rawId;
+
     const processOwnershipEntries = (entries: any[], rightType: string, source: 'effective' | 'conflict') => {
       const arr = Array.isArray(entries) ? entries : entries ? [entries] : [];
       for (const entry of arr) {
-        const rawName = entry.owner || 'Unknown';
-        // Resolve content owner ID to display name
-        const name = rawName === contentOwner.id ? contentOwner.displayName : rawName;
+        const name = resolveName(entry.owner || 'Unknown');
         const ratio = typeof entry.ratio === 'number' ? entry.ratio : 0;
         const territories: string[] = entry.territories || [];
 
