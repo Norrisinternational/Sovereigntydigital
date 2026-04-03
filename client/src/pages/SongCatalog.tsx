@@ -4,7 +4,7 @@ import GlobalSearch from "@/components/GlobalSearch";
 import StatusBadge from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { ChevronDown, ChevronRight, ExternalLink, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Loader2, CheckCircle2, XCircle, MinusCircle } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Composition } from "@shared/schema";
@@ -54,17 +54,187 @@ function pct(val: number) {
   );
 }
 
-function ClaimerPct({ val }: { val: number | null | undefined }) {
-  const v = val ?? 0;
-  if (v === 0) return <span className="text-muted-foreground text-xs">—</span>;
+function SharePct({ val }: { val: number | null | undefined }) {
+  const v = val ?? null;
+  if (v === null) return <span className="text-muted-foreground text-xs">—</span>;
+  if (v === 0) return <span className="text-muted-foreground text-xs">0%</span>;
   return (
     <span className={cn(
       "text-xs tabular-nums font-medium",
+      v > 100 && "text-red-500",
       v > 0 && v < 100 && "text-yellow-600 dark:text-yellow-400",
       v === 100 && "text-green-600 dark:text-green-400",
     )}>
       {v}%
     </span>
+  );
+}
+
+function PlatformStatus({ status }: { status: string | null | undefined }) {
+  if (status === 'verified' || status === 'registered') {
+    return <CheckCircle2 className="w-3.5 h-3.5 text-green-500 inline" />;
+  }
+  if (status === 'conflict' || status === 'error') {
+    return <XCircle className="w-3.5 h-3.5 text-red-500 inline" />;
+  }
+  return <MinusCircle className="w-3.5 h-3.5 text-muted-foreground/50 inline" />;
+}
+
+function sourceLabel(sources: string[]): string {
+  const labels: string[] = [];
+  if (sources.some(s => s.startsWith('youtube'))) labels.push('YouTube CMS');
+  if (sources.includes('mlc')) labels.push('MLC');
+  if (sources.includes('local')) labels.push('Catalog');
+  return labels.join(', ') || 'Unknown';
+}
+
+function ExpandedPanel({ song, holders, loading }: {
+  song: CompositionWithClaimers;
+  holders: RightsHolder[];
+  loading: boolean;
+}) {
+  const hasYouTube = !!song.ytAssetId;
+  const sdYTMech = song.mechanicalRights ?? 0;
+  const sdYTPerf = song.performanceRights ?? 0;
+  const sdYTSync = song.synchronizationRights ?? 0;
+  const hasSDYouTube = sdYTMech > 0 || sdYTPerf > 0 || sdYTSync > 0;
+
+  return (
+    <div className="py-3 pr-4 space-y-4">
+      {/* Platform Registration */}
+      <div>
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+          Platform Registration
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {/* YouTube CMS */}
+          <div className="rounded-md border bg-background px-3 py-2">
+            <div className="flex items-center gap-1.5 mb-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+              <span className="text-xs font-medium">YouTube CMS</span>
+            </div>
+            <p className="font-mono text-[10px] text-muted-foreground truncate" title={song.ytAssetId}>
+              {song.ytAssetId}
+            </p>
+            {hasSDYouTube && (
+              <p className="text-[10px] text-muted-foreground mt-0.5">
+                SD: {sdYTMech}% / {sdYTPerf}% / {sdYTSync}%
+              </p>
+            )}
+          </div>
+
+          {/* MLC */}
+          <div className="rounded-md border bg-background px-3 py-2">
+            <div className="flex items-center gap-1.5 mb-1">
+              <PlatformStatus status={song.mlcStatus} />
+              <span className="text-xs font-medium">MLC</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              {song.mlcStatus === 'verified' ? 'Registered' :
+               song.mlcStatus === 'not_found' ? 'Not found' :
+               'Not checked'}
+            </p>
+            {song.iswc && <p className="font-mono text-[10px] text-muted-foreground">{song.iswc}</p>}
+          </div>
+
+          {/* BMI */}
+          <div className="rounded-md border bg-background px-3 py-2">
+            <div className="flex items-center gap-1.5 mb-1">
+              <PlatformStatus status={song.bmiStatus} />
+              <span className="text-xs font-medium">BMI</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              {song.bmiStatus === 'verified' ? 'Registered' :
+               song.bmiStatus === 'conflict' ? 'Conflict' :
+               'Not verified'}
+            </p>
+          </div>
+
+          {/* ASCAP */}
+          <div className="rounded-md border bg-background px-3 py-2">
+            <div className="flex items-center gap-1.5 mb-1">
+              <PlatformStatus status={song.ascapStatus} />
+              <span className="text-xs font-medium">ASCAP</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              {song.ascapStatus === 'verified' ? 'Registered' :
+               song.ascapStatus === 'conflict' ? 'Conflict' :
+               'Not verified'}
+            </p>
+          </div>
+
+          {/* Songview */}
+          <div className="rounded-md border bg-background px-3 py-2">
+            <div className="flex items-center gap-1.5 mb-1">
+              <PlatformStatus status={song.songviewStatus} />
+              <span className="text-xs font-medium">Songview</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              {song.songviewStatus === 'verified' ? 'Registered' :
+               song.songviewStatus === 'conflict' ? 'Conflict' :
+               'Not verified'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Rights Holders */}
+      <div>
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+          Rights Holders
+        </p>
+        {loading ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground py-1">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            Loading rights holder data…
+          </div>
+        ) : holders.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-1">
+            No rights holder data found in YouTube CMS, MLC, or catalog records
+          </p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-xs text-muted-foreground border-b border-border/50">
+                <th className="text-left font-medium pb-1.5 pr-4">Rights Holder</th>
+                <th className="text-center font-medium pb-1.5 pr-4">Mechanical</th>
+                <th className="text-center font-medium pb-1.5 pr-4">Performance</th>
+                <th className="text-center font-medium pb-1.5 pr-4">Sync</th>
+                <th className="text-left font-medium pb-1.5">Registered On</th>
+              </tr>
+            </thead>
+            <tbody>
+              {holders.map((h, i) => (
+                <tr
+                  key={i}
+                  className={cn(
+                    "border-b border-border/30",
+                    h.isSD && "bg-green-500/5"
+                  )}
+                  data-testid={`row-holder-${song.ytAssetId}-${i}`}
+                >
+                  <td className={cn(
+                    "py-1.5 pr-4 font-medium text-sm",
+                    h.isSD && "text-green-700 dark:text-green-400"
+                  )}>
+                    {h.name}
+                    {h.isSD && (
+                      <span className="ml-1.5 text-[10px] text-green-600 dark:text-green-500 font-normal">(SD)</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 pr-4 text-center"><SharePct val={h.mechanical} /></td>
+                  <td className="py-1.5 pr-4 text-center"><SharePct val={h.performance} /></td>
+                  <td className="py-1.5 pr-4 text-center"><SharePct val={h.synchronization} /></td>
+                  <td className="py-1.5 text-xs text-muted-foreground">
+                    {sourceLabel(h.sources)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -87,23 +257,19 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
   const holders = allHolders?.holders ?? [];
   const localClaimers = song.claimers ?? [];
 
-  const handleRowClick = () => setExpanded(e => !e);
-
   return (
     <>
       <tr
         className="border-b hover-elevate cursor-pointer"
         data-testid={`row-song-${song.ytAssetId}`}
-        onClick={handleRowClick}
+        onClick={() => setExpanded(e => !e)}
       >
-        {/* Expand toggle */}
         <td className="pl-3 pr-1 py-3 w-8">
           {expanded
             ? <ChevronDown className="w-4 h-4 text-muted-foreground" />
             : <ChevronRight className="w-4 h-4 text-muted-foreground" />}
         </td>
 
-        {/* Song name */}
         <td className="py-3 pr-3 max-w-xs">
           <div className={cn(
             "font-medium leading-tight",
@@ -119,38 +285,25 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
           )}
         </td>
 
-        {/* Asset ID */}
         <td className="py-3 pr-3 hidden lg:table-cell">
           <span className="font-mono text-xs text-muted-foreground">{song.ytAssetId}</span>
         </td>
 
-        {/* Mechanical */}
-        <td className="py-3 pr-3 text-center">
-          {pct(song.mechanicalRights)}
-        </td>
+        <td className="py-3 pr-3 text-center">{pct(song.mechanicalRights)}</td>
+        <td className="py-3 pr-3 text-center">{pct(song.synchronizationRights)}</td>
 
-        {/* Sync */}
-        <td className="py-3 pr-3 text-center">
-          {pct(song.synchronizationRights)}
-        </td>
-
-        {/* Local claimer count as hint */}
         <td className="py-3 pr-3 text-center hidden md:table-cell">
           {localClaimers.length > 0 ? (
-            <Badge variant="secondary" className="text-xs">
-              {localClaimers.length}
-            </Badge>
+            <Badge variant="secondary" className="text-xs">{localClaimers.length}</Badge>
           ) : (
             <span className="text-muted-foreground text-xs">—</span>
           )}
         </td>
 
-        {/* Status */}
         <td className="py-3 pr-3 hidden sm:table-cell">
           <StatusBadge status={song.ownershipStatus as any} />
         </td>
 
-        {/* View details */}
         <td className="py-3 pr-3">
           <Button
             variant="ghost"
@@ -164,56 +317,11 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
         </td>
       </tr>
 
-      {/* Expanded rights holders panel */}
       {expanded && (
-        <tr className="bg-muted/30 border-b" data-testid={`row-owners-${song.ytAssetId}`}>
+        <tr className="bg-muted/20 border-b" data-testid={`row-owners-${song.ytAssetId}`}>
           <td />
-          <td colSpan={7} className="py-3 pr-4">
-            {loadingOwnership ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground py-1">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                Loading rights holder data…
-              </div>
-            ) : holders.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-1">
-                No rights holder data found in YouTube CMS, MLC, or local records
-              </p>
-            ) : (
-              <div>
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-xs text-muted-foreground">
-                      <th className="text-left font-medium pb-1.5 pr-6">Rights Holder</th>
-                      <th className="text-center font-medium pb-1.5 pr-6">Mechanical</th>
-                      <th className="text-center font-medium pb-1.5 pr-6">Performance</th>
-                      <th className="text-center font-medium pb-1.5 pr-6">Sync</th>
-                      <th className="text-left font-medium pb-1.5">Source</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {holders.map((h, i) => (
-                      <tr
-                        key={i}
-                        className={cn("border-t border-border/50", h.isSD && "bg-green-500/5")}
-                        data-testid={`row-holder-${song.ytAssetId}-${i}`}
-                      >
-                        <td className={cn("py-1.5 pr-6 font-medium", h.isSD && "text-green-700 dark:text-green-400")}>
-                          {h.name}
-                        </td>
-                        <td className="py-1.5 pr-6 text-center"><ClaimerPct val={h.mechanical} /></td>
-                        <td className="py-1.5 pr-6 text-center"><ClaimerPct val={h.performance} /></td>
-                        <td className="py-1.5 pr-6 text-center"><ClaimerPct val={h.synchronization} /></td>
-                        <td className="py-1.5 text-xs text-muted-foreground">
-                          {h.sources.includes('mlc') && <span className="mr-1">MLC</span>}
-                          {h.sources.some(s => s.startsWith('youtube')) && <span className="mr-1">YouTube</span>}
-                          {h.sources.includes('local') && <span>Local</span>}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+          <td colSpan={7}>
+            <ExpandedPanel song={song} holders={holders} loading={loadingOwnership} />
           </td>
         </tr>
       )}
@@ -238,7 +346,6 @@ export default function SongCatalog() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
         <div>
           <h1 className="text-2xl font-bold">Song Catalog</h1>
@@ -249,13 +356,11 @@ export default function SongCatalog() {
         <GlobalSearch />
       </div>
 
-      {/* Filters */}
       <div className="px-6 py-3 border-b shrink-0 space-y-2">
         <SearchBar onSearch={setSearchQuery} />
         <FilterBar onFilterChange={setActiveFilter} />
       </div>
 
-      {/* Table */}
       <div className="flex-1 overflow-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-40">
