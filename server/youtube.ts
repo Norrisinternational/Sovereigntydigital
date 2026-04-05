@@ -322,9 +322,18 @@ function extractAssetMetadata(asset: any): CMSAsset {
   
   // Get the label (can be an array or string)
   const labelStr = Array.isArray(asset.label) ? asset.label[0] : asset.label;
-  
-  // Title priority: metadata.title > label > asset ID
-  const title = metadata.title || labelStr || asset.id || 'Untitled';
+
+  // Title priority: music-specific title > raw metadata title > top-level asset name
+  // > snippet title (YouTube Data API shape) > label > asset ID
+  // Explicitly ordered to avoid empty-string overrides from spread merging
+  const title =
+    musicMetadata.title ||
+    rawMetadata.title ||
+    (asset as any).name ||
+    (asset as any).snippet?.title ||
+    labelStr ||
+    asset.id ||
+    'Untitled';
   
   // Extract artists (can be an array) - check multiple paths
   const artists: string[] = [];

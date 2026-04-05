@@ -1,0 +1,42 @@
+Both files pasted. Now let me check the actual /api/compositions GET route handler to see what it does with the includeClaimers and filter params the catalog sends.
+
+
+4 actions
+The route handler itself looks fine. Let me check the queryClient default fetcher and also hit the API directly to confirm it returns data.
+
+
+3 actions
+Found both bugs. Here's the diagnosis:
+
+Bug 1 — Empty catalog (queryKey mismatch)
+
+The problem is in queryClient.ts line 32:
+
+const res = await fetch(queryKey.join("/") as string, {
+
+The catalog builds its key as a single string: ['/api/compositions?includeClaimers=true']. The dashboard uses ['/api/compositions']. These are different cache keys — they don't share a cache slot.
+
+When the sync mutations on the dashboard call invalidateQueries({ queryKey: ['/api/compositions'] }), TanStack Query does prefix matching on the array. It matches any query whose key starts with '/api/compositions'. But the catalog's key is '/api/compositions?includeClaimers=true' — a completely different string — so it never gets invalidated.
+
+Combine that with staleTime: Infinity in the query client defaults, and if the catalog was ever visited before or during a sync, that empty array is locked in permanently. The catalog will show 0 songs even though the DB has 658.
+
+The fix: change the catalog's queryKey to a structured array so it shares the same prefix as the dashboard:
+
+queryKey: ['/api/compositions', { search: searchQuery, filter: activeFilter !== 'all' ? activeFilter : undefined, includeClaimers: true }],
+queryFn: async () => {
+  const res = await fetch(queryUrl, { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed');
+  return res.json();
+},
+
+Bug 2 — Title fallback (not in storage.ts — it's upstream)
+
+storage.ts has no title logic — it stores exactly what it receives. The fallback is in youtube.ts extractAssetMetadata:
+
+const title = metadata.title || labelStr || asset.id || 'Untitled';
+
+When a YouTube CMS COMPOSITION asset has no metadata.music.title (common for assets that were registered programmatically without filling in the title field), it falls back to asset.id. That ID gets stored as-is. storage.ts is a clean pass-through — it can't fix this.
+
+The real fix needs to happen either at sync time (skip titleless assets, or do a secondary MLC/ISWC lookup to retrieve the title) or in the UI (let users manually correct titles).
+
+Want me to implement both fixes now — the queryKey fix for the catalog, and a title-correction flow for the sync?

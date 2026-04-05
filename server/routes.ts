@@ -57,6 +57,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.patch("/api/compositions/:id/title", async (req, res) => {
+    try {
+      const { title } = req.body;
+      if (!title || typeof title !== 'string' || !title.trim()) {
+        return res.status(400).json({ error: 'title is required' });
+      }
+      const updated = await storage.updateComposition(req.params.id, { title: title.trim() });
+      if (!updated) return res.status(404).json({ error: 'Composition not found' });
+      res.json(updated);
+    } catch (error) {
+      console.error('Error updating composition title:', error);
+      res.status(500).json({ error: 'Failed to update title' });
+    }
+  });
+
   app.get("/api/compositions/:id/claimers", async (req, res) => {
     try {
       const claimers = await storage.getClaimersForComposition(req.params.id);

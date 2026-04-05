@@ -4,12 +4,14 @@ import GlobalSearch from "@/components/GlobalSearch";
 import StatusBadge from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { ChevronDown, ChevronRight, ExternalLink, Loader2, CheckCircle2, XCircle, MinusCircle } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Loader2, CheckCircle2, XCircle, MinusCircle, Pencil, Check, X } from "lucide-react";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { Input } from "@/components/ui/input";
 import type { Composition } from "@shared/schema";
 import { useLocation } from "wouter";
 import { cn } from "@/lib/utils";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 interface ClaimerInfo {
   name: string;
@@ -240,6 +242,8 @@ function ExpandedPanel({ song, holders, loading }: {
 
 function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onViewDetails: () => void }) {
   const [expanded, setExpanded] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
 
   const isUnknown = hasUnknownTitle(song.title, song.ytAssetId);
 
@@ -254,6 +258,33 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
     staleTime: 5 * 60 * 1000,
   });
 
+  const titleMutation = useMutation({
+    mutationFn: async (title: string) => {
+      const res = await apiRequest('PATCH', `/api/compositions/${song.id}/title`, { title });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/compositions'] });
+      setEditingTitle(false);
+    },
+  });
+
+  const startEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setDraftTitle("");
+    setEditingTitle(true);
+  };
+
+  const saveEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (draftTitle.trim()) titleMutation.mutate(draftTitle.trim());
+  };
+
+  const cancelEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingTitle(false);
+  };
+
   const holders = allHolders?.holders ?? [];
   const localClaimers = song.claimers ?? [];
 
@@ -262,7 +293,7 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
       <tr
         className="border-b hover-elevate cursor-pointer"
         data-testid={`row-song-${song.ytAssetId}`}
-        onClick={() => setExpanded(e => !e)}
+        onClick={() => !editingTitle && setExpanded(e => !e)}
       >
         <td className="pl-3 pr-1 py-3 w-8">
           {expanded
@@ -271,16 +302,67 @@ function SongRow({ song, onViewDetails }: { song: CompositionWithClaimers; onVie
         </td>
 
         <td className="py-3 pr-3 max-w-xs">
-          <div className={cn(
-            "font-medium leading-tight",
-            isUnknown && "font-mono text-xs text-muted-foreground"
-          )} data-testid={`text-song-title-${song.ytAssetId}`}>
-            {isUnknown ? song.ytAssetId : song.title}
-          </div>
-          {song.writers && song.writers.length > 0 && (
-            <div className="text-xs text-muted-foreground mt-0.5 truncate">
-              {song.writers.slice(0, 2).join(", ")}
-              {song.writers.length > 2 && ` +${song.writers.length - 2}`}
+          {editingTitle ? (
+            <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+              <Input
+                autoFocus
+                className="h-7 text-sm py-0 px-2"
+                placeholder="Enter song title…"
+                value={draftTitle}
+                onChange={e => setDraftTitle(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && draftTitle.trim()) titleMutation.mutate(draftTitle.trim());
+                  if (e.key === 'Escape') setEditingTitle(false);
+                }}
+              />
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7 shrink-0"
+                disabled={!draftTitle.trim() || titleMutation.isPending}
+                onClick={saveEdit}
+                data-testid={`button-save-title-${song.ytAssetId}`}
+              >
+                {titleMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3 text-green-600" />}
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7 shrink-0"
+                onClick={cancelEdit}
+                data-testid={`button-cancel-title-${song.ytAssetId}`}
+              >
+                <X className="w-3 h-3 text-muted-foreground" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-start gap-1.5 group/title">
+              <div className="min-w-0">
+                <div className={cn(
+                  "font-medium leading-tight",
+                  isUnknown && "font-mono text-xs text-muted-foreground"
+                )} data-testid={`text-song-title-${song.ytAssetId}`}>
+                  {isUnknown ? song.ytAssetId : song.title}
+                </div>
+                {song.writers && song.writers.length > 0 && (
+                  <div className="text-xs text-muted-foreground mt-0.5 truncate">
+                    {song.writers.slice(0, 2).join(", ")}
+                    {song.writers.length > 2 && ` +${song.writers.length - 2}`}
+                  </div>
+                )}
+              </div>
+              {isUnknown && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6 shrink-0 opacity-0 group-hover/title:opacity-100 mt-0.5"
+                  onClick={startEdit}
+                  title="Set song title"
+                  data-testid={`button-edit-title-${song.ytAssetId}`}
+                >
+                  <Pencil className="w-3 h-3" />
+                </Button>
+              )}
             </div>
           )}
         </td>
@@ -341,7 +423,12 @@ export default function SongCatalog() {
   const queryUrl = `/api/compositions?${queryParams.toString()}`;
 
   const { data: compositions = [], isLoading } = useQuery<CompositionWithClaimers[]>({
-    queryKey: [queryUrl],
+    queryKey: ['/api/compositions', searchQuery, activeFilter, 'withClaimers'],
+    queryFn: async () => {
+      const res = await fetch(queryUrl, { credentials: 'include' });
+      if (!res.ok) throw new Error('Failed to fetch compositions');
+      return res.json();
+    },
   });
 
   return (
