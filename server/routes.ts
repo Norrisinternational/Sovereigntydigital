@@ -2028,11 +2028,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         mlc: {
           results: mlcResults.map(result => ({
             mlcSongCode: result.mlcSongCode,
-            title: result.workTitle,
-            iswc: result.iswc,
-            writers: result.writers?.map(w => 
+            title: result.workTitle || null,
+            iswc: result.iswc || null,
+            writers: result.writers?.map((w: any) => 
               [w.writerFirstName, w.writerLastName].filter(Boolean).join(' ')
             ) || [],
+            sdRegistered: !!(result as any).workTitle,
           })),
           count: mlcResults.length,
           source: 'MLC API',

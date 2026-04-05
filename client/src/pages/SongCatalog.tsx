@@ -429,6 +429,7 @@ export default function SongCatalog() {
       if (!res.ok) throw new Error('Failed to fetch compositions');
       return res.json();
     },
+    staleTime: 0,
   });
 
   return (

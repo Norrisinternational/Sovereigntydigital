@@ -21,9 +21,10 @@ import {
 
 interface MLCResult {
   mlcSongCode?: string;
-  title?: string;
-  iswc?: string;
+  title?: string | null;
+  iswc?: string | null;
   writers?: string[];
+  sdRegistered?: boolean;
 }
 
 interface SearchResponse {
@@ -254,9 +255,16 @@ export default function Integrations() {
                       <CardContent className="pt-4">
                         <div className="flex items-start justify-between gap-4">
                           <div className="flex-1 space-y-1">
-                            <div className="flex items-center gap-2">
-                              <Music className="w-4 h-4 text-primary" />
-                              <span className="font-medium">{result.title || "Untitled"}</span>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Music className="w-4 h-4 text-primary shrink-0" />
+                              <span className="font-medium">
+                                {result.title || result.mlcSongCode || "Untitled"}
+                              </span>
+                              {!result.title && (
+                                <Badge variant="outline" className="text-xs text-amber-600 border-amber-500">
+                                  SD not publisher
+                                </Badge>
+                              )}
                             </div>
                             {result.writers && result.writers.length > 0 && (
                               <div className="flex items-center gap-2 text-sm text-muted-foreground">
