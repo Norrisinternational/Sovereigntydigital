@@ -3402,10 +3402,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
           platforms.youtube.found = true;
           platforms.youtube.assetId = bestMatch.id;
           (platforms.youtube as any).source = 'cms';
-          (platforms.youtube as any).ownership = bestMatch.ownership;
-          // Check if we own this asset or if it's claimed by someone else
           (platforms.youtube as any).inCatalog = !!matchingComp;
           (platforms.youtube as any).ownedByOther = !matchingComp && !bestMatch.inCatalog;
+          (platforms.youtube as any).assetType = bestMatch.type;
+
+          // Resolve owner ID to display name and capture ratio
+          const rawOwnership = bestMatch.ownership;
+          if (rawOwnership) {
+            const rawOwnerId = rawOwnership.owner || null;
+            if (rawOwnerId) {
+              try {
+                const nameMap = await resolveContentOwnerNames([rawOwnerId]);
+                (platforms.youtube as any).ownerName = nameMap.get(rawOwnerId) || rawOwnerId;
+              } catch (_) {
+                (platforms.youtube as any).ownerName = rawOwnerId;
+              }
+            }
+            (platforms.youtube as any).ratio = rawOwnership.ratio ?? null;
+          }
         }
       } catch (cmsError) {
         console.log('YouTube CMS search failed:', cmsError);
@@ -3415,23 +3429,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Always search MLC API to find works outside our catalog
       if (title) {
         try {
-          const { searchMLCByTitle } = await import("./mlc");
-          const mlcResults = await searchMLCByTitle(title, writers);
-          
-          // Better matching: check if any result matches by ISWC or exact title
-          const bestMatch = mlcResults.find(r => {
-            const iswcMatch = iswc && r.iswc === iswc;
-            const exactTitle = r.workTitle?.toLowerCase().trim() === title.toLowerCase().trim();
-            return iswcMatch || exactTitle;
-          }) || (mlcResults.length > 0 ? mlcResults[0] : null);
-          
-          if (bestMatch) {
-            platforms.mlc.found = true;
-            platforms.mlc.workId = bestMatch.mlcSongCode;
-            platforms.mlc.status = 'registered';
+          const { getMLCIdToken } = await import("./mlc");
+          const idToken = await getMLCIdToken();
+          const searchResp = await fetch('https://public-api.themlc.com/search/works', {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${idToken}`, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ workTitle: title.trim() }),
+          });
+
+          if (searchResp.ok) {
+            const searchData = await searchResp.json() as any;
+            const codes: string[] = searchData.mlcSongCodes || [];
+            if (codes.length > 0) {
+              const firstCode = codes[0];
+              platforms.mlc.found = true;
+              platforms.mlc.workId = firstCode;
+              platforms.mlc.status = 'registered';
+
+              // Try to get full publisher details for SD-registered works
+              try {
+                const sdWorks = await getMultipleMLCWorks(codes.slice(0, 5));
+                if (sdWorks.length > 0) {
+                  const w = sdWorks[0];
+                  (platforms.mlc as any).mlcTitle = w.primaryTitle || null;
+                  (platforms.mlc as any).iswc = w.iswc || null;
+                  (platforms.mlc as any).writers = formatMLCWriters(w.writers);
+                  (platforms.mlc as any).publishers = formatMLCPublishers(w.publishers);
+                  (platforms.mlc as any).sdRegistered = true;
+                } else {
+                  (platforms.mlc as any).sdRegistered = false;
+                  (platforms.mlc as any).totalResults = searchData.totalResults || 0;
+                }
+              } catch (_) {}
+            }
           }
         } catch (err) {
-          // MLC search failed, mark as not found
           console.log('MLC search failed for:', title);
         }
       }

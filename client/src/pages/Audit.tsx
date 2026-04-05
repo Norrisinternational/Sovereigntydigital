@@ -34,14 +34,37 @@ interface AuditWork {
   hfaCode?: string;
 }
 
+interface MLCPublisher { name: string; share?: number | null; }
+
 interface AuditResult {
   work: AuditWork;
   platforms: {
-    youtube: { found: boolean; assetId?: string; ownership?: number; source?: string; inCatalog?: boolean; ownedByOther?: boolean };
+    youtube: {
+      found: boolean;
+      assetId?: string;
+      source?: string;
+      inCatalog?: boolean;
+      ownedByOther?: boolean;
+      ownerName?: string;
+      ratio?: number | null;
+      assetType?: string;
+    };
     bmi: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
     ascap: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
     songview: { found: boolean; workId?: string; status?: string; searchUrl?: string; source?: string };
-    mlc: { found: boolean; workId?: string; status?: string; source?: string; inCatalog?: boolean };
+    mlc: {
+      found: boolean;
+      workId?: string;
+      status?: string;
+      source?: string;
+      inCatalog?: boolean;
+      sdRegistered?: boolean;
+      mlcTitle?: string;
+      iswc?: string;
+      writers?: string[];
+      publishers?: MLCPublisher[];
+      totalResults?: number;
+    };
   };
   missingPlatforms: string[];
   collectionGaps: string[];
@@ -820,23 +843,36 @@ export default function Audit() {
                                 )}
                               </div>
                             </TableCell>
-                            <TableCell className="text-center">
+                            <TableCell>
                               {result.platforms.youtube.found ? (
-                                <div className="flex flex-col items-center gap-0.5">
-                                  {result.platforms.youtube.inCatalog ? (
-                                    <>
-                                      <CheckCircle2 className="w-4 h-4 text-green-500" />
-                                      <span className="text-[10px] text-green-600 font-medium">Owned</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <AlertCircle className="w-4 h-4 text-yellow-500" />
-                                      <span className="text-[10px] text-yellow-600 font-medium">Found</span>
-                                    </>
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-1">
+                                    {result.platforms.youtube.inCatalog ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                                    ) : (
+                                      <AlertCircle className="w-3.5 h-3.5 text-yellow-500 shrink-0" />
+                                    )}
+                                    <span className={`text-xs font-medium ${result.platforms.youtube.inCatalog ? 'text-green-600' : 'text-yellow-600'}`}>
+                                      {result.platforms.youtube.inCatalog ? 'Owned' : 'Found'}
+                                    </span>
+                                  </div>
+                                  {result.platforms.youtube.ownerName && (
+                                    <p className="text-[10px] text-muted-foreground truncate max-w-[120px]" title={result.platforms.youtube.ownerName}>
+                                      {result.platforms.youtube.ownerName}
+                                    </p>
+                                  )}
+                                  {result.platforms.youtube.ratio != null && (
+                                    <p className="text-[10px] text-muted-foreground">{result.platforms.youtube.ratio}%</p>
+                                  )}
+                                  {result.platforms.youtube.assetId && (
+                                    <p className="font-mono text-[9px] text-muted-foreground/60 truncate max-w-[120px]">{result.platforms.youtube.assetId}</p>
                                   )}
                                 </div>
                               ) : (
-                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                                <div className="flex items-center gap-1">
+                                  <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                  <span className="text-[10px] text-muted-foreground">Not found</span>
+                                </div>
                               )}
                             </TableCell>
                             <TableCell className="text-center">
@@ -890,16 +926,47 @@ export default function Audit() {
                                 <XCircle className="w-4 h-4 text-red-500 mx-auto" />
                               )}
                             </TableCell>
-                            <TableCell className="text-center">
+                            <TableCell>
                               {result.platforms.mlc.found ? (
-                                <div className="flex flex-col items-center gap-0.5">
-                                  <CheckCircle2 className="w-4 h-4 text-green-500" />
-                                  <span className="text-[10px] text-green-600 font-medium">
-                                    {result.platforms.mlc.source === 'api' ? 'API' : 'Verified'}
-                                  </span>
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                                    <a
+                                      href={`https://portal.themlc.com/work/${result.platforms.mlc.workId}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-xs font-medium text-green-600 hover:underline"
+                                      onClick={e => e.stopPropagation()}
+                                    >
+                                      {result.platforms.mlc.workId}
+                                    </a>
+                                  </div>
+                                  {result.platforms.mlc.mlcTitle && (
+                                    <p className="text-[10px] text-muted-foreground truncate max-w-[140px]" title={result.platforms.mlc.mlcTitle}>
+                                      {result.platforms.mlc.mlcTitle}
+                                    </p>
+                                  )}
+                                  {result.platforms.mlc.iswc && (
+                                    <p className="font-mono text-[9px] text-muted-foreground/70">{result.platforms.mlc.iswc}</p>
+                                  )}
+                                  {result.platforms.mlc.publishers && result.platforms.mlc.publishers.length > 0 && (
+                                    <div className="text-[10px] text-muted-foreground space-y-0.5">
+                                      {result.platforms.mlc.publishers.slice(0, 3).map((p, pi) => (
+                                        <div key={pi}>
+                                          {p.name}{p.share != null ? ` ${p.share}%` : ''}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {result.platforms.mlc.sdRegistered === false && (
+                                    <p className="text-[10px] text-muted-foreground italic">SD not registered</p>
+                                  )}
                                 </div>
                               ) : (
-                                <XCircle className="w-4 h-4 text-red-500 mx-auto" />
+                                <div className="flex items-center gap-1">
+                                  <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                  <span className="text-[10px] text-muted-foreground">Not found</span>
+                                </div>
                               )}
                             </TableCell>
                             <TableCell>
