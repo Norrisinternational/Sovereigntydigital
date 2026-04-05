@@ -3286,209 +3286,188 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { z } = await import("zod");
       const { getSongviewSearchUrl, getASCAPSearchUrl, getBMIRepertoireUrl } = await import("./songview");
-      
       const workSchema = z.object({
         title: z.string().min(1, "Title is required"),
         iswc: z.string().optional(),
         writers: z.array(z.string()).optional(),
         hfaCode: z.string().optional(),
       });
-      
       const parsed = workSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors[0].message });
-      }
-      
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0].message });
       const { title, iswc, writers, hfaCode } = parsed.data;
-      
-      // Initialize platform results with search URLs for manual verification
-      const platforms = {
-        youtube: { 
-          found: false, 
-          assetId: undefined as string | undefined,
-          source: 'catalog' as const,
+
+      const platforms: any = {
+        youtube: {
+          found: false,
+          assetId: undefined,
+          source: "catalog",
+          inCatalog: false,
+          ownedByOther: false,
+          ownerName: undefined,
+          ratio: null,
+          assetType: undefined,
+          mechanicalRights: undefined,
+          performanceRights: undefined,
+          syncRights: undefined,
         },
-        bmi: { 
-          found: false, 
-          workId: undefined as string | undefined, 
-          status: undefined as string | undefined,
+        bmi: {
+          found: false,
+          workId: undefined,
+          status: undefined,
           searchUrl: getBMIRepertoireUrl(title),
-          source: 'catalog' as const,
+          source: "catalog",
         },
-        ascap: { 
-          found: false, 
-          workId: undefined as string | undefined, 
-          status: undefined as string | undefined,
+        ascap: {
+          found: false,
+          workId: undefined,
+          status: undefined,
           searchUrl: getASCAPSearchUrl(title, writers?.[0]),
-          source: 'catalog' as const,
+          source: "catalog",
         },
-        songview: { 
-          found: false, 
-          workId: undefined as string | undefined, 
-          status: undefined as string | undefined,
+        songview: {
+          found: false,
+          workId: undefined,
+          status: undefined,
           searchUrl: getSongviewSearchUrl(title, writers?.[0]),
-          source: 'catalog' as const,
+          source: "catalog",
         },
-        mlc: { 
-          found: false, 
-          workId: undefined as string | undefined, 
-          status: undefined as string | undefined,
-          source: 'api' as const,
+        mlc: {
+          found: false,
+          workId: undefined,
+          status: undefined,
+          source: "api",
+          sdRegistered: false,
+          mlcTitle: undefined,
+          iswc: undefined,
+          writers: undefined,
+          publishers: undefined,
+          totalResults: 0,
         },
       };
-      
+
       const missingPlatforms: string[] = [];
       const collectionGaps: string[] = [];
-      
-      // First check local catalog for YouTube/CMS match (by title or ISWC)
+
+      // ── Step 1: local catalog lookup ─────────────────────────────────────────
       const compositions = await storage.searchAndFilterCompositions(null, null);
-      
-      // Better matching: check title similarity (partial match) and ISWC
       const searchTitle = title.toLowerCase().trim();
       const matchingComp = compositions.find(c => {
         const catalogTitle = c.title.toLowerCase().trim();
-        // Check for exact match, contains match, or starts-with match
-        const titleMatch = catalogTitle === searchTitle || 
-                          catalogTitle.includes(searchTitle) || 
-                          catalogTitle.startsWith(searchTitle) ||
-                          searchTitle.includes(catalogTitle);
-        const iswcMatch = iswc && c.iswc && c.iswc === iswc;
-        return titleMatch || iswcMatch;
+        return (
+          catalogTitle === searchTitle ||
+          catalogTitle.includes(searchTitle) ||
+          searchTitle.includes(catalogTitle)
+        );
       });
-      
+
       if (matchingComp) {
-        platforms.youtube.found = true;
-        platforms.youtube.assetId = matchingComp.ytAssetId || undefined;
-        
-        // Check verification status from composition (previously verified)
-        if (matchingComp.bmiStatus === 'verified') {
-          platforms.bmi.found = true;
-          platforms.bmi.status = 'verified';
-        }
-        if (matchingComp.ascapStatus === 'verified') {
-          platforms.ascap.found = true;
-          platforms.ascap.status = 'verified';
-        }
-        if (matchingComp.songviewStatus === 'verified') {
-          platforms.songview.found = true;
-          platforms.songview.status = 'verified';
-        }
-        if (matchingComp.mlcStatus === 'verified') {
-          platforms.mlc.found = true;
-          platforms.mlc.status = 'verified';
-        }
+        platforms.youtube.found    = true;
+        platforms.youtube.assetId  = matchingComp.ytAssetId || undefined;
+        platforms.youtube.inCatalog = true;
+        if (matchingComp.bmiStatus === "verified")      { platforms.bmi.found = true;      platforms.bmi.status = "verified"; }
+        if (matchingComp.ascapStatus === "verified")    { platforms.ascap.found = true;    platforms.ascap.status = "verified"; }
+        if (matchingComp.songviewStatus === "verified") { platforms.songview.found = true; platforms.songview.status = "verified"; }
+        if (matchingComp.mlcStatus === "verified")      { platforms.mlc.found = true;      platforms.mlc.status = "verified"; }
       }
-      
-      // Search YouTube CMS for ALL assets matching title (not just owned)
-      // This helps discover if work exists in CMS even if claimed by others
+
+      // ── Step 2: YouTube CMS global search — capped at 50 results (1 page) ───
       try {
-        // Search YouTube CMS for COMPOSITION type assets matching title - search ALL assets
         const cmsResults = await searchCMSAssets(
           {
             query: title,
-            type: 'COMPOSITION',
+            type: "COMPOSITION",
             iswc: iswc,
-            ownershipRestriction: 'NONE', // Search ALL assets, not just owned
+            ownershipRestriction: "NONE",
+            maxResults: 50,
           },
-          new Set() // empty set since we just want to search
+          new Set()
         );
-        
-        if (cmsResults && cmsResults.assets && cmsResults.assets.length > 0) {
-          // Find best match by title
-          const bestMatch = cmsResults.assets.find((a: CMSSearchResult) => 
-            a.title?.toLowerCase().trim() === title.toLowerCase().trim()
-          ) || cmsResults.assets[0];
-          
-          platforms.youtube.found = true;
-          platforms.youtube.assetId = bestMatch.id;
-          (platforms.youtube as any).source = 'cms';
-          (platforms.youtube as any).inCatalog = !!matchingComp;
-          (platforms.youtube as any).ownedByOther = !matchingComp && !bestMatch.inCatalog;
-          (platforms.youtube as any).assetType = bestMatch.type;
 
-          // Resolve owner ID to display name and capture ratio
+        if (cmsResults?.assets?.length > 0) {
+          const lc = title.toLowerCase().trim();
+          const bestMatch =
+            cmsResults.assets.find((a: CMSSearchResult) => a.title?.toLowerCase().trim() === lc) ||
+            cmsResults.assets[0];
+
+          platforms.youtube.found      = true;
+          platforms.youtube.assetId    = bestMatch.id;
+          platforms.youtube.source     = "cms";
+          platforms.youtube.inCatalog  = !!matchingComp;
+          platforms.youtube.ownedByOther = !matchingComp && !bestMatch.inCatalog;
+          platforms.youtube.assetType  = bestMatch.type;
+
           const rawOwnership = bestMatch.ownership;
-          if (rawOwnership) {
-            const rawOwnerId = rawOwnership.owner || null;
-            if (rawOwnerId) {
-              try {
-                const nameMap = await resolveContentOwnerNames([rawOwnerId]);
-                (platforms.youtube as any).ownerName = nameMap.get(rawOwnerId) || rawOwnerId;
-              } catch (_) {
-                (platforms.youtube as any).ownerName = rawOwnerId;
-              }
+          if (rawOwnership?.owner) {
+            try {
+              const nameMap = await resolveContentOwnerNames([rawOwnership.owner]);
+              platforms.youtube.ownerName = nameMap.get(rawOwnership.owner) || rawOwnership.owner;
+            } catch (_) {
+              platforms.youtube.ownerName = rawOwnership.owner;
             }
-            (platforms.youtube as any).ratio = rawOwnership.ratio ?? null;
+            platforms.youtube.ratio = rawOwnership.ratio ?? null;
           }
+
+          if (bestMatch.mechanicalRights)  platforms.youtube.mechanicalRights  = bestMatch.mechanicalRights;
+          if (bestMatch.performanceRights) platforms.youtube.performanceRights = bestMatch.performanceRights;
+          if (bestMatch.syncRights)        platforms.youtube.syncRights        = bestMatch.syncRights;
         }
       } catch (cmsError) {
-        console.log('YouTube CMS search failed:', cmsError);
-        // Continue with local catalog result if CMS search fails
+        console.log("YouTube CMS search failed:", cmsError);
       }
-      
-      // Always search MLC API to find works outside our catalog
+
+      // ── Step 3: MLC search ───────────────────────────────────────────────────
       if (title) {
         try {
           const { getMLCIdToken } = await import("./mlc");
           const idToken = await getMLCIdToken();
-          const searchResp = await fetch('https://public-api.themlc.com/search/works', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${idToken}`, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          const searchResp = await fetch("https://public-api.themlc.com/search/works", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
             body: JSON.stringify({ workTitle: title.trim() }),
           });
 
           if (searchResp.ok) {
             const searchData = await searchResp.json() as any;
             const codes: string[] = searchData.mlcSongCodes || [];
+            platforms.mlc.totalResults = searchData.totalResults || 0;
+
             if (codes.length > 0) {
               const firstCode = codes[0];
-              platforms.mlc.found = true;
+              platforms.mlc.found  = true;
               platforms.mlc.workId = firstCode;
-              platforms.mlc.status = 'registered';
+              platforms.mlc.status = "registered";
 
-              // Try to get full publisher details for SD-registered works
               try {
-                const sdWorks = await getMultipleMLCWorks(codes.slice(0, 5));
+                const sdWorks = await getMultipleMLCWorks(codes.slice(0, 3));
                 if (sdWorks.length > 0) {
                   const w = sdWorks[0];
-                  (platforms.mlc as any).mlcTitle = w.primaryTitle || null;
-                  (platforms.mlc as any).iswc = w.iswc || null;
-                  (platforms.mlc as any).writers = formatMLCWriters(w.writers);
-                  (platforms.mlc as any).publishers = formatMLCPublishers(w.publishers);
-                  (platforms.mlc as any).sdRegistered = true;
+                  platforms.mlc.mlcTitle    = w.primaryTitle || null;
+                  platforms.mlc.iswc        = w.iswc || null;
+                  platforms.mlc.writers     = formatMLCWriters(w.writers);
+                  platforms.mlc.publishers  = formatMLCPublishers(w.publishers);
+                  platforms.mlc.sdRegistered = true;
                 } else {
-                  (platforms.mlc as any).sdRegistered = false;
-                  (platforms.mlc as any).totalResults = searchData.totalResults || 0;
+                  platforms.mlc.sdRegistered = false;
                 }
-              } catch (_) {}
+              } catch (_) { /* ignore — MLC /works endpoint failed */ }
             }
           }
         } catch (err) {
-          console.log('MLC search failed for:', title);
+          console.log("MLC search failed for:", title);
         }
       }
-      
-      // Determine missing platforms and collection gaps
-      if (!platforms.youtube.found) {
-        missingPlatforms.push('YouTube CMS');
-        collectionGaps.push('No YouTube sync licensing');
-      }
-      if (!platforms.bmi.found) {
-        missingPlatforms.push('BMI');
-        collectionGaps.push('No BMI performance royalties (verify manually)');
-      }
-      if (!platforms.ascap.found) {
-        missingPlatforms.push('ASCAP');
-        collectionGaps.push('No ASCAP performance royalties (verify manually)');
-      }
-      if (!platforms.songview.found) {
-        missingPlatforms.push('Songview');
-      }
-      if (!platforms.mlc.found) {
-        missingPlatforms.push('MLC');
-        collectionGaps.push('No MLC mechanical royalties');
-      }
-      
+
+      // ── Step 4: compute gaps ─────────────────────────────────────────────────
+      if (!platforms.youtube.found) { missingPlatforms.push("YouTube CMS"); collectionGaps.push("No YouTube sync licensing"); }
+      if (!platforms.bmi.found)      { missingPlatforms.push("BMI");      collectionGaps.push("No BMI performance royalties (verify manually)"); }
+      if (!platforms.ascap.found)    { missingPlatforms.push("ASCAP");    collectionGaps.push("No ASCAP performance royalties (verify manually)"); }
+      if (!platforms.songview.found) { missingPlatforms.push("Songview"); }
+      if (!platforms.mlc.found)      { missingPlatforms.push("MLC");      collectionGaps.push("No MLC mechanical royalties"); }
+
       res.json({
         work: { title, iswc, writers, hfaCode },
         platforms,
