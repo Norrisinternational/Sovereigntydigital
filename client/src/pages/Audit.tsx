@@ -17,6 +17,7 @@ import {
   AlertCircle, 
   CheckCircle2, 
   XCircle, 
+  MinusCircle,
   Loader2, 
   Download,
   Upload,
@@ -108,6 +109,11 @@ export default function Audit() {
   const [manualWriters, setManualWriters] = useState("");
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditProgress, setAuditProgress] = useState(0);
+
+  // Quick search state
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickResult, setQuickResult] = useState<AuditResult | null>(null);
+  const [isQuickSearching, setIsQuickSearching] = useState(false);
   
   // Writer search state
   const [writerSearchName, setWriterSearchName] = useState("");
@@ -352,6 +358,26 @@ export default function Audit() {
     });
   };
 
+  const handleQuickSearch = async () => {
+    if (!quickTitle.trim()) return;
+    setIsQuickSearching(true);
+    setQuickResult(null);
+    try {
+      const res = await fetch('/api/audit/check-work', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: quickTitle.trim() }),
+      });
+      if (!res.ok) throw new Error('Search failed');
+      const data = await res.json();
+      setQuickResult(data);
+    } catch (e) {
+      toast({ title: 'Search failed', description: String(e), variant: 'destructive' });
+    } finally {
+      setIsQuickSearching(false);
+    }
+  };
+
   const startAudit = () => {
     if (worksToAudit.length === 0) {
       toast({
@@ -400,14 +426,184 @@ export default function Audit() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold" data-testid="text-page-title">Rights Audit</h1>
-          <p className="text-muted-foreground">
-            Check song registrations across all platforms and identify collection gaps
-          </p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold" data-testid="text-page-title">Rights Audit</h1>
+        <p className="text-muted-foreground">
+          Check song registrations across YouTube CMS, MLC, BMI, ASCAP, and Songview
+        </p>
       </div>
+
+      {/* Quick Search */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Search className="w-4 h-4" />
+            Quick Song Lookup
+          </CardTitle>
+          <CardDescription>Type any song title to instantly see who owns it and where it's registered</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex gap-2">
+            <Input
+              placeholder="e.g. Angel Hair"
+              value={quickTitle}
+              onChange={e => setQuickTitle(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleQuickSearch()}
+              data-testid="input-quick-search"
+              className="flex-1"
+            />
+            <Button onClick={handleQuickSearch} disabled={isQuickSearching} data-testid="button-quick-search">
+              {isQuickSearching ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Search className="w-4 h-4 mr-2" />}
+              {isQuickSearching ? 'Searching…' : 'Search'}
+            </Button>
+          </div>
+
+          {quickResult && (
+            <div className="border rounded-md overflow-hidden">
+              <div className="bg-muted/40 px-4 py-2 border-b">
+                <p className="font-semibold text-sm">{quickResult.work.title}</p>
+              </div>
+              <div className="divide-y">
+                {/* YouTube CMS */}
+                <div className="flex items-start gap-3 px-4 py-3">
+                  <div className="w-24 shrink-0 text-xs font-medium text-muted-foreground pt-0.5">YouTube CMS</div>
+                  {quickResult.platforms.youtube.found ? (
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        {quickResult.platforms.youtube.inCatalog
+                          ? <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                          : <AlertCircle className="w-3.5 h-3.5 text-yellow-500 shrink-0" />}
+                        <span className={`text-sm font-medium ${quickResult.platforms.youtube.inCatalog ? 'text-green-600' : 'text-yellow-600'}`}>
+                          {quickResult.platforms.youtube.inCatalog ? 'In your catalog' : 'Found — owned by someone else'}
+                        </span>
+                      </div>
+                      {quickResult.platforms.youtube.ownerName && (
+                        <p className="text-sm"><span className="text-muted-foreground">Owner:</span> <span className="font-medium">{quickResult.platforms.youtube.ownerName}</span></p>
+                      )}
+                      {quickResult.platforms.youtube.ratio != null && (
+                        <p className="text-sm"><span className="text-muted-foreground">Ownership:</span> <span className="font-medium">{quickResult.platforms.youtube.ratio}%</span></p>
+                      )}
+                      {quickResult.platforms.youtube.assetId && (
+                        <p className="text-xs text-muted-foreground font-mono">{quickResult.platforms.youtube.assetId}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                      <span className="text-sm text-muted-foreground">Not found in YouTube CMS</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* MLC */}
+                <div className="flex items-start gap-3 px-4 py-3">
+                  <div className="w-24 shrink-0 text-xs font-medium text-muted-foreground pt-0.5">MLC</div>
+                  {quickResult.platforms.mlc.found ? (
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                        <a
+                          href={`https://portal.themlc.com/work/${quickResult.platforms.mlc.workId}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sm font-medium text-green-600 hover:underline"
+                        >
+                          Registered — {quickResult.platforms.mlc.workId}
+                        </a>
+                      </div>
+                      {quickResult.platforms.mlc.mlcTitle && (
+                        <p className="text-sm"><span className="text-muted-foreground">Title:</span> {quickResult.platforms.mlc.mlcTitle}</p>
+                      )}
+                      {quickResult.platforms.mlc.iswc && (
+                        <p className="text-sm font-mono text-muted-foreground">{quickResult.platforms.mlc.iswc}</p>
+                      )}
+                      {quickResult.platforms.mlc.publishers && quickResult.platforms.mlc.publishers.length > 0 && (
+                        <div>
+                          <p className="text-xs text-muted-foreground mb-0.5">Publishers:</p>
+                          {quickResult.platforms.mlc.publishers.map((p, i) => (
+                            <p key={i} className="text-sm">{p.name}{p.share != null ? ` — ${p.share}%` : ''}</p>
+                          ))}
+                        </div>
+                      )}
+                      {quickResult.platforms.mlc.sdRegistered === false && (
+                        <p className="text-xs text-muted-foreground italic">Sovereignty Digital not registered as publisher on this work</p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                      <span className="text-sm text-muted-foreground">Not found in MLC</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* BMI */}
+                <div className="flex items-start gap-3 px-4 py-3">
+                  <div className="w-24 shrink-0 text-xs font-medium text-muted-foreground pt-0.5">BMI</div>
+                  {quickResult.platforms.bmi.found ? (
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                      <span className="text-sm font-medium text-green-600">Verified</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <MinusCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <span className="text-sm text-muted-foreground">Not verified — </span>
+                      {quickResult.platforms.bmi.searchUrl && (
+                        <a href={quickResult.platforms.bmi.searchUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-500 hover:underline">
+                          Search BMI
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* ASCAP */}
+                <div className="flex items-start gap-3 px-4 py-3">
+                  <div className="w-24 shrink-0 text-xs font-medium text-muted-foreground pt-0.5">ASCAP</div>
+                  {quickResult.platforms.ascap.found ? (
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                      <span className="text-sm font-medium text-green-600">Verified</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <MinusCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <span className="text-sm text-muted-foreground">Not verified — </span>
+                      {quickResult.platforms.ascap.searchUrl && (
+                        <a href={quickResult.platforms.ascap.searchUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-500 hover:underline">
+                          Search ASCAP
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Songview */}
+                <div className="flex items-start gap-3 px-4 py-3">
+                  <div className="w-24 shrink-0 text-xs font-medium text-muted-foreground pt-0.5">Songview</div>
+                  {quickResult.platforms.songview.found ? (
+                    <div className="flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                      <span className="text-sm font-medium text-green-600">Verified</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <MinusCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <span className="text-sm text-muted-foreground">Not verified — </span>
+                      {quickResult.platforms.songview.searchUrl && (
+                        <a href={quickResult.platforms.songview.searchUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-500 hover:underline">
+                          Search Songview
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Tabs defaultValue="writer" className="space-y-4">
         <TabsList>
