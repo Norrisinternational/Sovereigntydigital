@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import { insertCompositionSchema, insertClaimerSchema, insertContractSchema, insertAlertSchema, type Claimer } from "@shared/schema";
 import { fetchCMSAssets, fetchAllCMSAssets, getContentOwner, searchCMSAssets, getAssetOwnershipDetails, getGlobalAssetOwnership, resolveContentOwnerNames, fetchAssetDetailsByIds, type CMSAsset, type CMSSearchResult } from "./youtube";
 import { calculateOwnershipStatus, parseWritersFromDescription } from "./utils";
-import { searchMLCByTitle, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers, getMLCAccessToken, getMultipleMLCWorks } from "./mlc";
+import { searchMLCByTitle, searchMLCByISWC, getMLCWorkDetails, searchMLCRecordings, formatMLCWriters, formatMLCPublishers, getMLCAccessToken, getMultipleMLCWorks } from "./mlc";
 import { getSongviewSearchUrl, getBMIRepertoireUrl, getASCAPSearchUrl } from "./songview";
 import { validateWebhookUrl, sendWebhook, sendSyncCompletedWebhook, sendConflictWebhook, sendInsufficientWebhook } from "./webhook";
 
@@ -773,6 +773,84 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Error fixing titles:', error);
       res.status(500).json({ error: 'Failed to fix titles' });
+    }
+  });
+
+  // Resolve unresolved titles: try MLC by ISWC first, fall back to YouTube CMS re-fetch
+  app.post("/api/compositions/resolve-titles", async (req, res) => {
+    try {
+      const allCompositions = await storage.getCompositions();
+
+      const unresolved = allCompositions.filter(c =>
+        c.ytAssetId &&
+        (c.title === c.ytAssetId || /^[A-Z0-9]{10,}$/i.test(c.title))
+      );
+
+      if (unresolved.length === 0) {
+        return res.json({ message: 'No unresolved titles found', resolved: 0, total: 0, results: [] });
+      }
+
+      console.log(`Found ${unresolved.length} compositions with unresolved titles`);
+
+      type ResolveResult = { id: string; ytAssetId: string; oldTitle: string; newTitle: string; source: string };
+      const results: ResolveResult[] = [];
+      let resolved = 0;
+      let notFound = 0;
+
+      const withISWC = unresolved.filter(c => c.iswc);
+      const needsYTFallback: typeof unresolved = unresolved.filter(c => !c.iswc);
+
+      // Pass 1: ISWC → MLC lookup
+      for (let i = 0; i < withISWC.length; i++) {
+        const comp = withISWC[i];
+        try {
+          const mlcTitle = await searchMLCByISWC(comp.iswc!);
+          if (mlcTitle) {
+            await storage.updateComposition(comp.id, { title: mlcTitle });
+            results.push({ id: comp.id, ytAssetId: comp.ytAssetId!, oldTitle: comp.title, newTitle: mlcTitle, source: 'mlc_iswc' });
+            resolved++;
+            console.log(`Resolved via MLC ISWC (${comp.iswc}): "${mlcTitle}"`);
+          } else {
+            needsYTFallback.push(comp);
+          }
+        } catch {
+          needsYTFallback.push(comp);
+        }
+        if (i < withISWC.length - 1) await new Promise(r => setTimeout(r, 400));
+      }
+
+      // Pass 2: YouTube CMS re-fetch for everything still unresolved
+      if (needsYTFallback.length > 0) {
+        const assetIds = needsYTFallback.map(c => c.ytAssetId!);
+        const assetDetails = await fetchAssetDetailsByIds(assetIds);
+        const assetMap = new Map(assetDetails.map(a => [a.id, a]));
+
+        for (const comp of needsYTFallback) {
+          const asset = assetMap.get(comp.ytAssetId!);
+          if (asset?.title && asset.title !== comp.ytAssetId) {
+            const updates: any = { title: asset.title };
+            if (asset.iswc && !comp.iswc) updates.iswc = asset.iswc;
+            if (asset.writers?.length && !comp.writers?.length) updates.writers = asset.writers;
+            await storage.updateComposition(comp.id, updates);
+            results.push({ id: comp.id, ytAssetId: comp.ytAssetId!, oldTitle: comp.title, newTitle: asset.title, source: 'youtube_cms' });
+            resolved++;
+            console.log(`Resolved via YouTube CMS (${comp.ytAssetId}): "${asset.title}"`);
+          } else {
+            notFound++;
+          }
+        }
+      }
+
+      res.json({
+        message: `Resolved ${resolved} of ${unresolved.length} titles`,
+        resolved,
+        notFound,
+        total: unresolved.length,
+        results,
+      });
+    } catch (error: any) {
+      console.error('Error resolving titles:', error);
+      res.status(500).json({ error: 'Failed to resolve titles' });
     }
   });
 

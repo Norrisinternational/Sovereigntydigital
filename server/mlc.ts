@@ -227,6 +227,30 @@ export async function searchMLCByTitle(title: string, writers?: string[]): Promi
   }
 }
 
+export async function searchMLCByISWC(iswc: string): Promise<string | null> {
+  try {
+    const idToken = await getMLCIdToken();
+    const response = await fetch('https://public-api.themlc.com/search/works', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify({ iswc }),
+    });
+    const text = await response.text();
+    if (!response.ok || !text.trim()) return null;
+    const data = JSON.parse(text);
+    const codes: string[] = data.mlcSongCodes || [];
+    if (codes.length === 0) return null;
+    const works = await getMultipleMLCWorks(codes.slice(0, 3));
+    return works[0]?.primaryTitle || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getMLCWorkDetails(mlcSongCode: string): Promise<MLCWork | null> {
   try {
     const works = await getMultipleMLCWorks([mlcSongCode]);
